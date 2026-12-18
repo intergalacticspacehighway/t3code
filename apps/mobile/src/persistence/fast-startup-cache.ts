@@ -72,6 +72,24 @@ function fastScopeProject(
   };
 }
 
+// Live rows keep the stored shell with revived `DateTime` fields as `source`, and their pull
+// requests detached. A cached row does the same on its first read, after the first frame.
+function lazyRevivedThreadSource(raw: Record<string, unknown>): () => OrchestrationV2ThreadShell {
+  let revived: OrchestrationV2ThreadShell | undefined;
+  return () => {
+    if (revived !== undefined) return revived;
+    const { pullRequests: _pullRequests, ...row } = JSON.parse(JSON.stringify(raw)) as Record<
+      string,
+      unknown
+    >;
+    const { reviveThreadRow } =
+      require("./revive-thread-row") as typeof import("./revive-thread-row");
+    if (!reviveThreadRow(row)) throw new Error(`Unreadable cached thread row ${String(raw.id)}.`);
+    revived = row as unknown as OrchestrationV2ThreadShell;
+    return revived;
+  };
+}
+
 function fastScopeThreadShell(
   environmentId: EnvironmentId,
   raw: Record<string, unknown>,
@@ -119,7 +137,8 @@ function fastScopeThreadShell(
         } as unknown as ThreadRunSummary);
 
   const waitsOnUserAction = fastBackgroundWorkNeedsUserAction(pendingBackgroundTasks);
-  const parkAtIdle = fastBackgroundWorkHoldsCompletion(pendingBackgroundTasks) && status !== "failed";
+  const parkAtIdle =
+    fastBackgroundWorkHoldsCompletion(pendingBackgroundTasks) && status !== "failed";
   const runtime: ThreadRuntimeSummary | null =
     latestRunId === null && !parkAtIdle && activityRunStatus === null
       ? null
@@ -158,6 +177,7 @@ function fastScopeThreadShell(
   }
 
   const rawPullRequests = Array.isArray(raw.pullRequests) ? raw.pullRequests : [];
+  const readSource = lazyRevivedThreadSource(raw);
   const titleRegen = isRecord(raw.titleRegeneration) ? raw.titleRegeneration : null;
 
   return {
@@ -227,11 +247,15 @@ function fastScopeThreadShell(
     ...(raw.lastVisitedAt === undefined ? {} : { lastVisitedAt: asIsoString(raw.lastVisitedAt) }),
     opens: raw.opens ?? null,
     titleRegeneration:
-      titleRegen && typeof titleRegen.requestId === "string" && typeof titleRegen.startedAt === "string"
+      titleRegen &&
+      typeof titleRegen.requestId === "string" &&
+      typeof titleRegen.startedAt === "string"
         ? { requestId: titleRegen.requestId, startedAt: titleRegen.startedAt }
         : null,
     deletedAt: asIsoString(raw.deletedAt),
-    source: raw as unknown as OrchestrationV2ThreadShell,
+    get source() {
+      return readSource();
+    },
   } as unknown as EnvironmentThreadShell;
 }
 
@@ -246,7 +270,10 @@ function parseInitialPreferences(raw: string | null): Record<string, unknown> | 
 }
 
 interface FastCachedServerConfig {
-  readonly environment?: { readonly label?: string; readonly platform?: { readonly machine?: string } };
+  readonly environment?: {
+    readonly label?: string;
+    readonly platform?: { readonly machine?: string };
+  };
   readonly settings?: { readonly environmentIcon?: string };
   readonly providers?: ReadonlyArray<Record<string, unknown>>;
 }
@@ -317,7 +344,10 @@ export function getFastStartupCache(): FastStartupCacheData {
     }
     const db = SQLite.openDatabaseSync(DATABASE_NAME);
     try {
-      const shellRows = db.getAllSync<{ readonly environment_id: string; readonly payload: string }>(
+      const shellRows = db.getAllSync<{
+        readonly environment_id: string;
+        readonly payload: string;
+      }>(
         "SELECT environment_id, payload FROM client_cache WHERE kind = 'shell' AND cache_key = 'snapshot'",
       );
       let rawPreferencesPayload: string | null = null;
@@ -338,7 +368,10 @@ export function getFastStartupCache(): FastStartupCacheData {
       const providersByEnvironmentId = new Map<EnvironmentId, ReadonlyArray<ThreadListProvider>>();
       const machineByEnvironmentId = new Map<EnvironmentId, EnvironmentMachineKind>();
       try {
-        const cfgRows = db.getAllSync<{ readonly environment_id: string; readonly payload: string }>(
+        const cfgRows = db.getAllSync<{
+          readonly environment_id: string;
+          readonly payload: string;
+        }>(
           "SELECT environment_id, payload FROM client_cache WHERE kind = 'server-config' AND cache_key = 'config'",
         );
         for (const row of cfgRows) {
@@ -655,7 +688,11 @@ function extractActiveDpopTokens(parsed: unknown): Map<string, PrefetchDpopToken
     for (const stored of doc.credentials) {
       if (stored === null || typeof stored !== "object") continue;
       const s = stored as Record<string, unknown>;
-      if (typeof s.connectionId !== "string" || s.credential === null || typeof s.credential !== "object") {
+      if (
+        typeof s.connectionId !== "string" ||
+        s.credential === null ||
+        typeof s.credential !== "object"
+      ) {
         continue;
       }
       const envId = envByConnId.get(s.connectionId);
@@ -777,7 +814,11 @@ function extractPreferredDpopTargets(parsed: unknown): PrefetchDpopTarget[] {
     // Collect direct HTTP profiles per environment, preferring lastConnectedRoutes when present.
     const profilesByEnv = new Map<
       string,
-      Array<{ readonly connectionId: string; readonly baseUrl: string; readonly wsBaseUrl: string | null }>
+      Array<{
+        readonly connectionId: string;
+        readonly baseUrl: string;
+        readonly wsBaseUrl: string | null;
+      }>
     >();
     for (const prof of doc.profiles) {
       if (prof === null || typeof prof !== "object") continue;
@@ -807,8 +848,7 @@ function extractPreferredDpopTargets(parsed: unknown): PrefetchDpopTarget[] {
           ? list.find((item) => preferredRouteId.includes(item.connectionId))
           : undefined) ?? list[0]!;
       pickedEnv.add(envId);
-      const wsBase =
-        preferred.wsBaseUrl ?? preferred.baseUrl.replace(/^http/i, "ws");
+      const wsBase = preferred.wsBaseUrl ?? preferred.baseUrl.replace(/^http/i, "ws");
       out.push({
         environmentId: envId,
         baseUrl: preferred.baseUrl,

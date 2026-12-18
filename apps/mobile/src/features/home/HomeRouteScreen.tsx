@@ -216,21 +216,8 @@ function HomeLiveDataBridge(props: {
       !catalogState.hasSyncingConnectedEnvironment &&
       (threads.length > 0 || catalogState.hasLoadedShellSnapshot);
     if (settledLive) {
-      const g = globalThis as { __T3_RELEASE_STAGE2__?: () => void };
-      if (g.__T3_RELEASE_STAGE2__) {
-        const release = g.__T3_RELEASE_STAGE2__;
-        g.__T3_RELEASE_STAGE2__ = undefined;
-        // Let the settled header frame paint before booting secondary Stage-2 services.
-        requestAnimationFrame(() =>
-          setTimeout(() => {
-            release();
-            scheduleIdleThreadPrewarm();
-          }, 250),
-        );
-      } else {
-        triggerSecondaryUiReady();
-        scheduleIdleThreadPrewarm();
-      }
+      triggerSecondaryUiReady();
+      scheduleIdleThreadPrewarm();
     }
     if (!deliveredLiveRef.current) {
       const terminalFailureOrEmpty =
@@ -344,14 +331,27 @@ export function HomeRouteScreen() {
   };
 
   const liveActionsRef = useRef<ThreadListActions | null>(null);
+  const queuedActionsRef = useRef<Array<(actions: ThreadListActions) => void>>([]);
   const threadListActions = useMemo<ThreadListActions>(() => {
     const call =
       <K extends keyof ThreadListActions>(key: K) =>
       (...args: Parameters<ThreadListActions[K]>) => {
+        const run = (actions: ThreadListActions) =>
+          (actions[key] as (...a: unknown[]) => unknown)(...args);
         const current = liveActionsRef.current;
-        if (current) return (current[key] as (...a: unknown[]) => unknown)(...args);
-        triggerLiveRuntimeStart();
-        return undefined;
+        if (current) return run(current);
+        // A row action taken before the live actions mount runs once they do.
+        return new Promise((resolve, reject) => {
+          queuedActionsRef.current.push((actions) => {
+            try {
+              resolve(run(actions));
+            } catch (error) {
+              reject(error);
+            }
+          });
+          triggerLiveRuntimeStart();
+          triggerSecondaryUiReady();
+        });
       };
     return {
       archiveThread: call("archiveThread") as ThreadListActions["archiveThread"],
@@ -383,7 +383,7 @@ export function HomeRouteScreen() {
         "confirmDeleteThreads",
       ) as ThreadListActions["confirmDeleteThreads"],
     };
-  }, []);
+  }, [liveActionsRef, queuedActionsRef]);
   const {
     archiveThread,
     confirmDeleteThread,
@@ -475,6 +475,8 @@ export function HomeRouteScreen() {
         hasCachedShell={fastCache.hasCachedShell}
         onActions={(actions) => {
           liveActionsRef.current = actions;
+          const queued = queuedActionsRef.current.splice(0);
+          for (const run of queued) run(actions);
         }}
       />
       <WorkspaceListHeader

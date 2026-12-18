@@ -1,3 +1,34 @@
+diff --git a/android/src/main/java/expo/modules/kotlin/AppContext.kt b/android/src/main/java/expo/modules/kotlin/AppContext.kt
+index eec38de858ec307cbec442dd12540018396c1ee2..16cb5b1efc9d4917c9f75bf741a1f49ea20db14d 100644
+--- a/android/src/main/java/expo/modules/kotlin/AppContext.kt
++++ b/android/src/main/java/expo/modules/kotlin/AppContext.kt
+@@ -135,7 +135,12 @@ class AppContext(
+     }
+   }
+ 
++  private val created = java.util.concurrent.atomic.AtomicBoolean(false)
++
++  // Called by both ExpoBridgeModule.installModules() and NativeModulesProxy.getConstants(); modules
++  // get their OnCreate once, from whichever runs first.
+   fun onCreate() = trace("AppContext.onCreate") {
++    if (!created.compareAndSet(false, true)) return@trace
+     registry.postOnCreate()
+   }
+ 
+diff --git a/android/src/main/java/expo/modules/kotlin/ExpoBridgeModule.kt b/android/src/main/java/expo/modules/kotlin/ExpoBridgeModule.kt
+index 9333fdc24d871579ab49d5169d127e101561044f..8d0c064dbf69560cf2641d0961cef208af679e4d 100644
+--- a/android/src/main/java/expo/modules/kotlin/ExpoBridgeModule.kt
++++ b/android/src/main/java/expo/modules/kotlin/ExpoBridgeModule.kt
+@@ -39,6 +39,9 @@ class ExpoBridgeModule(
+       ?: throw IllegalStateException("Couldn't find KotlinInteropModuleRegistry")
+ 
+     kotlinInterop.installJSIInterop()
++    // As in NativeModulesProxy.getConstants(): modules get OnCreate before JS can call them, also
++    // when nothing reads the legacy proxy (its constants are read lazily).
++    kotlinInterop.emitOnCreate()
+     return true
+   }
+ 
 diff --git a/android/src/main/java/expo/modules/kotlin/ModuleRegistry.kt b/android/src/main/java/expo/modules/kotlin/ModuleRegistry.kt
 index d1e5b3952b08accb1dee87aeb5819f5427c1f325..17f7ad8d06e25f2ff93f6b3b4d3d95c99e495de4 100644
 --- a/android/src/main/java/expo/modules/kotlin/ModuleRegistry.kt

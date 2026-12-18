@@ -9,10 +9,14 @@ import "./src/i18n/initializeI18n";
 // Record errors thrown while the rest of the app loads.
 import "./src/features/observability/observe";
 // Pin the splash screen and start storage/connection startup before evaluating App's UI graph.
+// A side-effect import: inlineRequires would otherwise load it only when the cold path calls it.
+import "./src/startup";
 import { waitForEarlyStartup } from "./src/startup";
+// Loads Expo's runtime setup (WinterCG globals, expo-asset's source transformer), as in any Expo app.
+import { registerRootComponent } from "expo";
 import { getFastStartupCache } from "./src/persistence/fast-startup-cache";
 import { createElement, useEffect, useState, type ComponentType } from "react";
-import { AppRegistry, LogBox } from "react-native";
+import { LogBox } from "react-native";
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   LogBox.ignoreAllLogs();
@@ -58,9 +62,4 @@ function LaunchRoot() {
   return App === null ? null : createElement(App);
 }
 
-if (__DEV__) {
-  const { registerRootComponent } = require("expo") as typeof import("expo");
-  registerRootComponent(LaunchRoot);
-} else {
-  AppRegistry.registerComponent("main", () => LaunchRoot);
-}
+registerRootComponent(LaunchRoot);

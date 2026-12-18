@@ -171,7 +171,7 @@ index 9817839d836d4cbc08eabd700cfc0ab6d5dc8f4a..ef70bc6f155ee4e0cdf50814e46c1d52
        val builder =
            OkHttpImagePipelineConfigFactory.newBuilder(context.applicationContext, client)
 diff --git a/ReactAndroid/src/main/java/com/facebook/react/modules/network/ForwardingCookieHandler.kt b/ReactAndroid/src/main/java/com/facebook/react/modules/network/ForwardingCookieHandler.kt
-index 0aaa528ac8faa253d9c8146eb895853d68d956c0..31868d83802ead94f8569514fe5d67b49141d5a1 100644
+index 0aaa528ac8faa253d9c8146eb895853d68d956c0..edf38d0ab1c43a388d86011da975da689c889746 100644
 --- a/ReactAndroid/src/main/java/com/facebook/react/modules/network/ForwardingCookieHandler.kt
 +++ b/ReactAndroid/src/main/java/com/facebook/react/modules/network/ForwardingCookieHandler.kt
 @@ -7,9 +7,12 @@
@@ -179,195 +179,131 @@ index 0aaa528ac8faa253d9c8146eb895853d68d956c0..31868d83802ead94f8569514fe5d67b4
  package com.facebook.react.modules.network
  
 +import android.content.Context
-+import android.database.sqlite.SQLiteDatabase
  import android.webkit.CookieManager
++import androidx.annotation.VisibleForTesting
  import com.facebook.react.bridge.Callback
  import com.facebook.react.bridge.ReactContext
 +import java.io.File
  import java.io.IOException
  import java.net.CookieHandler
  import java.net.URI
-@@ -22,11 +25,51 @@ import java.net.URI
+@@ -19,14 +22,29 @@ import java.net.URI
+  *
+  * This class relies on CookieManager to persist cookies to disk so cookies may be lost if the
+  * application is terminated before it syncs.
++ *
++ * Obtaining the CookieManager starts the WebView provider (Chromium) in this process, which costs
++ * about 100 ms of CPU, several threads and tens of MB of memory. When a [Context] is given, the
++ * handler skips that as long as the WebView has never stored anything in this app (its data
++ * directory does not exist): there are no cookies to read, so requests are sent without any. The
++ * provider is started as soon as a response sets a cookie, or once the app has used a WebView.
   */
- public class ForwardingCookieHandler() : CookieHandler() {
+-public class ForwardingCookieHandler() : CookieHandler() {
++public class ForwardingCookieHandler
++@JvmOverloads
++public constructor(private val context: Context? = null) : CookieHandler() {
  
-+  private var appDataDir: String? = null
-+
-   @Deprecated("Use the default constructor", ReplaceWith("ForwardingCookieHandler()"))
+-  @Deprecated("Use the default constructor", ReplaceWith("ForwardingCookieHandler()"))
 -  public constructor(@Suppress("UNUSED_PARAMETER") reactContext: ReactContext) : this()
-+  public constructor(reactContext: ReactContext) : this() {
-+    setAppContext(reactContext)
-+  }
-+
-+  internal constructor(context: Context) : this() {
-+    setAppContext(context)
-+  }
-+
-+  private fun setAppContext(context: Context) {
-+    val dir = context.applicationContext?.applicationInfo?.dataDir ?: context.applicationInfo?.dataDir
-+    if (dir != null) {
-+      appDataDir = dir
-+      sharedAppDataDir = dir
-+    }
-+  }
-+
-+  /**
-+   * Avoid instantiating Android's WebView CookieManager (which loads the full Chromium WebView
-+   * APK into process memory, adding ~50-80 MB PSS and ~60-80 ms CPU) when the app has no stored
-+   * cookies in its WebView cookie store and has not written any cookies in this process.
-+   */
-+  private fun mayHaveCookies(): Boolean {
-+    if (hasStoredCookies || hasLoadedCookieManager) {
-+      return true
-+    }
-+    val dataDir = appDataDir ?: sharedAppDataDir ?: return true
-+    if (!hasCheckedDiskCookies) {
-+      synchronized(diskCheckLock) {
-+        if (!hasCheckedDiskCookies) {
-+          hasStoredCookies = checkDiskCookiesExist(dataDir)
-+          hasCheckedDiskCookies = true
-+        }
-+      }
-+    }
-+    return hasStoredCookies
-+  }
++  @Deprecated(
++      "Pass the application Context",
++      ReplaceWith("ForwardingCookieHandler(reactContext.applicationContext)"),
++  )
++  public constructor(reactContext: ReactContext) : this(reactContext as Context)
  
    @Throws(IOException::class)
    override fun get(uri: URI, headers: Map<String, List<String>>): Map<String, List<String>> {
-+    if (!mayHaveCookies()) {
++    if (!hasWebViewStorage()) {
 +      return emptyMap()
 +    }
++
      val cookies = cookieManager?.getCookie(uri.toString())
      if (cookies.isNullOrEmpty()) {
        return emptyMap()
-@@ -46,12 +89,20 @@ public class ForwardingCookieHandler() : CookieHandler() {
-   }
- 
-   public fun clearCookies(callback: Callback) {
-+    if (!mayHaveCookies()) {
-+      callback.invoke(false)
-+      return
-+    }
-     cookieManager?.removeAllCookies { value -> callback.invoke(value) }
-   }
- 
+@@ -52,6 +70,9 @@ public class ForwardingCookieHandler() : CookieHandler() {
    public fun destroy(): Unit = Unit
  
    public fun addCookies(url: String, cookies: List<String>) {
 +    if (cookies.isEmpty()) {
 +      return
 +    }
-+    hasStoredCookies = true
      for (cookie in cookies) {
        addCookieAsync(url, cookie)
      }
-@@ -59,9 +110,12 @@ public class ForwardingCookieHandler() : CookieHandler() {
-   }
- 
-   private fun addCookieAsync(url: String, cookie: String) {
-+    hasStoredCookies = true
+@@ -62,6 +83,25 @@ public class ForwardingCookieHandler() : CookieHandler() {
      cookieManager?.setCookie(url, cookie, null)
    }
  
-+  @Volatile private var hasLoadedCookieManager: Boolean = false
++  /**
++   * Whether the WebView may hold cookies for this app. The WebView keeps its state, including the
++   * cookie store, in `app_webview*` directories under the app's data directory, created the first
++   * time the provider is started in this app. Without a context (or a readable data directory) the
++   * answer is unknown and the CookieManager is used as before.
++   */
++  private fun hasWebViewStorage(): Boolean {
++    if (webViewStorageExists) {
++      return true
++    }
++    val dataDir = context?.applicationInfo?.dataDir ?: return true
++    val entries = File(dataDir).list() ?: return true
++    val exists = entries.any { it.startsWith(WEBVIEW_DATA_DIR_PREFIX) }
++    if (exists) {
++      webViewStorageExists = true
++    }
++    return exists
++  }
 +
    private var cookieManager: CookieManager? = null
      /**
       * Instantiating CookieManager will load the Chromium task taking a 100ish ms so we do it lazily
-@@ -69,25 +123,13 @@ public class ForwardingCookieHandler() : CookieHandler() {
-      */
-     get() {
+@@ -71,6 +111,8 @@ public class ForwardingCookieHandler() : CookieHandler() {
        if (field == null) {
-+        hasLoadedCookieManager = true
          try {
            field = CookieManager.getInstance()
++          // The provider is up and will persist whatever is stored from now on.
++          webViewStorageExists = true
          } catch (ex: IllegalArgumentException) {
            // https://bugs.chromium.org/p/chromium/issues/detail?id=559720
            return null
-         } catch (exception: Exception) {
--          // Ideally we would like to catch a `MissingWebViewPackageException` here.
--          // That API is private so we can't access it.
--          // Historically we used string matching on the error message to understand
--          // if the exception was a Missing Webview One.
--          // OEMs have been customizing that message making really hard to catch it.
--          // Therefore we result to returning null as a default instead of rethrowing
--          // the exception as it will result in a app crash at runtime.
--          // a) We will return null for all the other unhandled conditions when a webview provider
--          // is
--          // not found.
--          // b) We already have null checks in place for `getCookieManager()` calls.
--          // c) We have annotated the method as @Nullable to notify future devs about our return
--          // type.
-           return null
-         }
-       }
-@@ -100,6 +142,40 @@ public class ForwardingCookieHandler() : CookieHandler() {
+@@ -95,11 +137,23 @@ public class ForwardingCookieHandler() : CookieHandler() {
+       return field
+     }
+ 
+-  private companion object {
++  internal companion object {
+     private const val VERSION_ZERO_HEADER = "Set-cookie"
      private const val VERSION_ONE_HEADER = "Set-cookie2"
      private const val COOKIE_HEADER = "Cookie"
  
-+    private val diskCheckLock = Any()
-+    @Volatile private var sharedAppDataDir: String? = null
-+    @Volatile private var hasCheckedDiskCookies: Boolean = false
-+    @Volatile private var hasStoredCookies: Boolean = false
++    /** `Context.getDir("webview", …)` as used by the WebView provider, optionally with a suffix. */
++    private const val WEBVIEW_DATA_DIR_PREFIX = "app_webview"
 +
-+    private fun checkDiskCookiesExist(dataDir: String): Boolean {
-+      val candidates = arrayOf(
-+          File(dataDir, "app_webview/Default/Cookies"),
-+          File(dataDir, "app_webview/Cookies"),
-+      )
-+      for (file in candidates) {
-+        if (!file.exists() || file.length() == 0L) {
-+          continue
-+        }
-+        try {
-+          SQLiteDatabase.openDatabase(
-+              file.absolutePath,
-+              null,
-+              SQLiteDatabase.OPEN_READONLY,
-+          ).use { db ->
-+            db.rawQuery("SELECT 1 FROM cookies LIMIT 1", null).use { cursor ->
-+              if (cursor.moveToFirst()) {
-+                return true
-+              }
-+            }
-+          }
-+        } catch (_: Exception) {
-+          // Fall back to loading CookieManager if the DB cannot be inspected directly.
-+          return true
-+        }
-+      }
-+      return false
++    /** Process-wide: once any handler has seen the provider or its storage, all of them use it. */
++    @Volatile private var webViewStorageExists = false
++
++    @VisibleForTesting
++    @JvmStatic
++    internal fun resetWebViewStorageStateForTesting() {
++      webViewStorageExists = false
 +    }
 +
      private fun isCookieHeader(name: String): Boolean =
          name.equals(VERSION_ZERO_HEADER, ignoreCase = true) ||
              name.equals(VERSION_ONE_HEADER, ignoreCase = true)
 diff --git a/ReactAndroid/src/main/java/com/facebook/react/modules/network/NetworkingModule.kt b/ReactAndroid/src/main/java/com/facebook/react/modules/network/NetworkingModule.kt
-index b868109e113f39545c4f0f7bd159a405aca69a2d..181ce8c052efb0f0ddc7750dd114fd954247a3ea 100644
+index b868109e113f39545c4f0f7bd159a405aca69a2d..f1c2acfd2742f0cec328b93af95e7a38152d765c 100644
 --- a/ReactAndroid/src/main/java/com/facebook/react/modules/network/NetworkingModule.kt
 +++ b/ReactAndroid/src/main/java/com/facebook/react/modules/network/NetworkingModule.kt
-@@ -92,7 +92,7 @@ public class NetworkingModule(
+@@ -92,7 +92,8 @@ public class NetworkingModule(
    }
  
    private val client: OkHttpClient
 -  private val cookieHandler = ForwardingCookieHandler()
-+  private val cookieHandler = ForwardingCookieHandler(reactContext as android.content.Context)
++  private val cookieHandler =
++      ForwardingCookieHandler(reactContext.applicationContext ?: reactContext)
    private val defaultUserAgent: String?
    private var cookieJarContainer: CookieJarContainer? = null
    private val requestIds: MutableSet<Int> = HashSet()
-diff --git a/ReactAndroid/src/main/java/com/facebook/react/modules/websocket/WebSocketModule.kt b/ReactAndroid/src/main/java/com/facebook/react/modules/websocket/WebSocketModule.kt
-index 175772f3232a9b12540b24ebcbf263d6879290a4..a8b7f87fdb3d23543f7510e24cd262bbbaef8b26 100644
---- a/ReactAndroid/src/main/java/com/facebook/react/modules/websocket/WebSocketModule.kt
-+++ b/ReactAndroid/src/main/java/com/facebook/react/modules/websocket/WebSocketModule.kt
-@@ -55,7 +55,7 @@ public class WebSocketModule(context: ReactApplicationContext) :
- 
-   private val webSocketConnections: MutableMap<Int, WebSocket> = ConcurrentHashMap()
-   private val contentHandlers: MutableMap<Int, ContentHandler> = ConcurrentHashMap()
--  private val cookieHandler: ForwardingCookieHandler = ForwardingCookieHandler()
-+  private val cookieHandler: ForwardingCookieHandler = ForwardingCookieHandler(context as android.content.Context)
- 
-   /** CDP request IDs used to report each connection's events to the modern debugger server. */
-   private val inspectorRequestIds: MutableMap<Int, String> = ConcurrentHashMap()
 diff --git a/ReactAndroid/src/main/java/com/facebook/react/runtime/CoreReactPackage.kt b/ReactAndroid/src/main/java/com/facebook/react/runtime/CoreReactPackage.kt
 index b5249b9d183c4b3bd8842845bcb666276c1f4e46..6538461334b637116bdbcc9b4608837198c2286b 100644
 --- a/ReactAndroid/src/main/java/com/facebook/react/runtime/CoreReactPackage.kt

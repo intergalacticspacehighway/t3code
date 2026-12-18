@@ -26,28 +26,8 @@ const EARLY_STARTUP_CAP_MS = 25;
 // first native HTTP request before App's module graph occupies the JS thread.
 const CONNECTION_KICKOFF_YIELD_MS = 4;
 
-// hold the first connection attempt until Home paints its cached rows (or a cap), so
-// the socket handshake and first sync run after the rows and not between them and the launch.
-const CONNECTION_GATE_CAP_MS = 3_000;
-const CONNECTION_GATE_ENABLED = false;
-{
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const timer = setTimeout(() => release(), CONNECTION_GATE_CAP_MS);
-  const g = globalThis as {
-    __T3_LAUNCH_DEFERRAL_ARMED__?: boolean;
-    __T3_CONNECTION_GATE__?: Promise<void>;
-    __T3_RELEASE_CONNECTION_GATE__?: () => void;
-  };
-  g.__T3_LAUNCH_DEFERRAL_ARMED__ = true;
-  if (CONNECTION_GATE_ENABLED) g.__T3_CONNECTION_GATE__ = gate;
-  g.__T3_RELEASE_CONNECTION_GATE__ = () => {
-    clearTimeout(timer);
-    release();
-  };
-}
+// Lets cache persistence wait for Home rows on a cold launch (see environment-cache-store).
+(globalThis as { __T3_LAUNCH_DEFERRAL_ARMED__?: boolean }).__T3_LAUNCH_DEFERRAL_ARMED__ = true;
 
 // Defer DPoP ECDSA key prewarm until after Home rows paint (unused for direct connections).
 {
@@ -129,10 +109,7 @@ if (fastStartupCache.hasCachedShell) {
     }),
   );
 } else {
-  startupDisposers.push(
-    appAtomRegistry.mount(shellCachesReadAtom),
-    startRememberedThreadPreopen(),
-  );
+  startupDisposers.push(appAtomRegistry.mount(shellCachesReadAtom), startRememberedThreadPreopen());
 }
 
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {

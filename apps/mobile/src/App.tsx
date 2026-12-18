@@ -34,7 +34,11 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { getFastStartupCache } from "./persistence/fast-startup-cache";
+import {
+  getFastStartupCache,
+  triggerSecondaryUiReady,
+  useLiveRuntimeStarted,
+} from "./persistence/fast-startup-cache";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
 import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
 import * as Dialog from "./components/ui/Dialog";
@@ -233,6 +237,13 @@ function linkToAppPath(href: string): void {
   linkToRootPath(href, appLinkAction);
 }
 
+// The root navigator takes app paths; React Navigation strips a linking prefix the same way.
+function appPathFromURL(url: string): string | null {
+  const prefixes = [Linking.createURL("/"), ...appLinking.prefixes];
+  const prefix = prefixes.find((candidate) => url.startsWith(candidate));
+  return prefix === undefined ? null : `/${url.slice(prefix.length).replace(/^\/+/, "")}`;
+}
+
 const Navigation = createStaticNavigation(RootStack);
 
 function handleNavigationStateChange(state: NavigationState | undefined): void {
@@ -247,8 +258,12 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
   resolvePendingNewTaskPromptLink(state);
   resolvePendingThreadPromptLink(state);
   if (!state) return;
-  // A launch that opens another route has no Home rows for the splash to wait for.
-  if (state.routes[state.index]?.name !== "Home") settleLaunchSplashHomeRows();
+  if (state.routes[state.index]?.name !== "Home") {
+    // A launch that opens another route has no Home rows for the splash to wait for.
+    settleLaunchSplashHomeRows();
+    // Work deferred until the first sync must not delay a screen the user opened.
+    triggerSecondaryUiReady();
+  }
   setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
   recordAppShortcutNavigationState(state);
   pruneNewTaskFlowStates(state);
@@ -545,25 +560,30 @@ function DeferredKeyboardProvider(props: {
 
 function AppContent(props: { readonly afterHomeRows: boolean }) {
   const { afterHomeRows } = props;
+  const liveRuntimeStarted = useLiveRuntimeStarted();
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
 
-  // Handle cold-start deep links without blocking Home frame 0 on async Linking.getInitialURL().
+  // Handle cold-start deep links right after Home's first rows, without blocking frame 0 on async
+  // Linking.getInitialURL(). A link is the user's intent, so it does not wait for the first sync.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the native launch intent once Home has its rows
   useEffect(() => {
-    if (!USE_SYNC_INITIAL_URL || !afterHomeRows) return;
+    if (!USE_SYNC_INITIAL_URL || !liveRuntimeStarted) return;
     void hydrateWorkspaceSelections();
-    void consumeInitialAppURL({
-      getInitialURL: () => Linking.getInitialURL(),
-      clearInitialURL: () => Linking.clearInitialURL(),
-      consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
-      cloudConfigured: hasCloudPublicConfig(),
-      isAndroid: Platform.OS === "android",
-    }).then((url) => {
-      if (url && shouldHandleAppLink(url, hasCloudPublicConfig())) {
-        linkToAppPath(url);
-      }
+    const readLaunchURL = async () =>
+      (await consumeInitialAppURL({
+        getInitialURL: () => Linking.getInitialURL(),
+        clearInitialURL: () => Linking.clearInitialURL(),
+        consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
+        cloudConfigured: hasCloudPublicConfig(),
+        isAndroid: Platform.OS === "android",
+      })) ?? (await launchWorkspaceURL());
+    void readLaunchURL().then((url) => {
+      if (!url || !shouldHandleAppLink(url, hasCloudPublicConfig())) return;
+      const path = appPathFromURL(url);
+      if (path !== null) linkToAppPath(path);
     });
-  }, [afterHomeRows]);
+  }, [liveRuntimeStarted]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {

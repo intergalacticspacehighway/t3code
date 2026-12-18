@@ -895,11 +895,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     synchronizedRoutes: Ref.Ref<number>,
   ) {
-    // the app holds the first dial until its cached rows are on screen, so socket setup
-    // and the first synchronization do not compete with the first render on the JS thread.
-    const startupGate = (globalThis as { __T3_CONNECTION_GATE__?: Promise<void> })
-      .__T3_CONNECTION_GATE__;
-    if (startupGate !== undefined) yield* Effect.promise(() => startupGate);
     const plan = yield* attemptPlan;
     return yield* driver.connect(
       plan.entry,
