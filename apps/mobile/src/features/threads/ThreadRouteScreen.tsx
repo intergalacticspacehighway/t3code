@@ -23,6 +23,7 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -124,6 +125,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
+import { getFastOpeningThreadHasMoreHistory } from "../../persistence/fast-thread-cache";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
@@ -757,7 +759,13 @@ function ThreadRouteContent(
     startSideChat,
     workspaceMissing: missingWorkspace !== null,
   });
-  const gitState = useSelectedThreadGitState();
+  const [secondaryQueriesReady, setSecondaryQueriesReady] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers non-critical header VCS/terminal queries past the initial thread open frame
+  useEffect(() => {
+    const timer = setTimeout(() => setSecondaryQueriesReady(true), 800);
+    return () => clearTimeout(timer);
+  }, []);
+  const gitState = useSelectedThreadGitState(undefined, secondaryQueriesReady);
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
   useThreadStatusAnnouncements({
@@ -803,46 +811,73 @@ function ThreadRouteContent(
     selectedThreadDetail?.visibleTurnItems.some(
       (row) => row.item.deferredWork?.deferredTurn === true,
     ) === true;
-  const historyControls = (() => {
-    const history = detailHistory;
-    if (!selectedThread) {
+  const effectiveHasMoreHistory =
+    detailHistory.hasMoreHistory ||
+    (selectedThreadDetail === null &&
+      selectedThread !== null &&
+      getFastOpeningThreadHasMoreHistory(selectedThread.environmentId, selectedThread.id));
+  const onLoadGap = useStableCallback((gapSeamItemId: string) =>
+    selectedThread === null
+      ? Promise.resolve(undefined)
+      : loadEarlierHistory({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id, gapSeamItemId },
+        }),
+  );
+  const onLoadEarlier = useStableCallback(() => {
+    if (selectedThread === null) return;
+    void loadEarlierHistory({
+      environmentId: selectedThread.environmentId,
+      input: { threadId: selectedThread.id },
+    });
+  });
+  const onLoadThrough = useStableCallback((throughEntryId: string) => {
+    if (selectedThread === null) return;
+    void loadEarlierHistory({
+      environmentId: selectedThread.environmentId,
+      // The feed draws gaps, so a message far back loads as the page around it.
+      input: { threadId: selectedThread.id, throughEntryId, detach: true },
+    });
+  });
+  const historyErrorText =
+    detailHistory.error === null ? null : threadErrorText(detailHistory.error, m);
+  const historyGaps = detailHistory.gaps;
+  const historyLoading = detailHistory.loading;
+  const hasSelectedThread = selectedThread !== null;
+  const historyControls = useMemo(() => {
+    if (!hasSelectedThread) {
       return undefined;
     }
-    const gaps = history.gaps ?? [];
+    const gaps = historyGaps ?? [];
     if (
-      !history.hasMoreHistory &&
-      history.error === null &&
+      !effectiveHasMoreHistory &&
+      historyErrorText === null &&
       gaps.length === 0 &&
       !hasDeferredTurnWork
     ) {
       return undefined;
     }
     return {
-      hasMoreHistory: history.hasMoreHistory,
-      loading: history.loading,
-      error: history.error === null ? null : threadErrorText(history.error, m),
+      hasMoreHistory: effectiveHasMoreHistory,
+      loading: historyLoading,
+      error: historyErrorText,
       gaps,
       hasDeferredTurnWork,
-      onLoadGap: (gapSeamItemId: string) =>
-        loadEarlierHistory({
-          environmentId: selectedThread.environmentId,
-          input: { threadId: selectedThread.id, gapSeamItemId },
-        }),
-      onLoadEarlier: () => {
-        void loadEarlierHistory({
-          environmentId: selectedThread.environmentId,
-          input: { threadId: selectedThread.id },
-        });
-      },
-      onLoadThrough: (throughEntryId: string) => {
-        void loadEarlierHistory({
-          environmentId: selectedThread.environmentId,
-          // The feed draws gaps, so a message far back loads as the page around it.
-          input: { threadId: selectedThread.id, throughEntryId, detach: true },
-        });
-      },
+      onLoadGap,
+      onLoadEarlier,
+      onLoadThrough,
     };
-  })();
+  }, [
+    hasSelectedThread,
+    effectiveHasMoreHistory,
+    historyLoading,
+    historyErrorText,
+    historyGaps,
+    hasDeferredTurnWork,
+    onLoadGap,
+    onLoadEarlier,
+    onLoadThrough,
+  ]);
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
@@ -937,7 +972,7 @@ function ThreadRouteContent(
         ? gt`From ${{ origin: selectedThread.linkOrigin.label }}`
         : null;
   const gitStatus = useEnvironmentQuery(
-    selectedThread !== null && selectedThreadCwd !== null
+    secondaryQueriesReady && selectedThread !== null && selectedThreadCwd !== null
       ? vcsEnvironment.status({
           environmentId: selectedThread.environmentId,
           input: { cwd: selectedThreadCwd },
@@ -945,8 +980,8 @@ function ThreadRouteContent(
       : null,
   );
   const { sessions: knownTerminalSessions } = useKnownTerminalSessions({
-    environmentId: selectedThread?.environmentId ?? null,
-    threadId: selectedThread?.id ?? null,
+    environmentId: secondaryQueriesReady ? (selectedThread?.environmentId ?? null) : null,
+    threadId: secondaryQueriesReady ? (selectedThread?.id ?? null) : null,
   });
   const terminalMenuSessions = buildTerminalMenuSessions(
     {

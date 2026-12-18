@@ -94,6 +94,7 @@ import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
 import {
+  memo,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -208,6 +209,7 @@ import {
   useQuietVisibleTurnItems,
   useTimelineVisibleTurnItems,
 } from "../../state/use-thread-detail";
+import { clearFastOpeningThread, getFastOpeningThread } from "../../persistence/fast-thread-cache";
 import {
   appendAcceptedThreadMessages,
   selectPendingAcknowledgedMessages,
@@ -453,6 +455,26 @@ const threadVisitTracker = createThreadVisitTracker({
 
 // Past the composer's 180 ms height animation.
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
+let lastMeasuredScreenSize: {
+  readonly windowWidth: number;
+  readonly windowHeight: number;
+  readonly width: number;
+  readonly height: number;
+} | null = null;
+let lastMeasuredComposerOverlay: {
+  readonly windowWidth: number;
+  readonly bottomInset: number;
+  readonly height: number;
+} | null = null;
+let lastMeasuredComposerHeight: {
+  readonly windowWidth: number;
+  readonly height: number;
+} | null = null;
+let lastNativeScreenMetrics: {
+  readonly windowWidth: number;
+  readonly windowHeight: number;
+  readonly metrics: NativeLayoutMetrics;
+} | null = null;
 // Android's default long-press timeout, when a TextView starts its selection.
 const ANDROID_LONG_PRESS_MS = 400;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
@@ -468,7 +490,26 @@ const EMPTY_TIMELINE_SEQUENCE_ATOM = Atom.make(0).pipe(
  * its header, or `ThreadComposer`, while streamed assistant and reasoning deltas stay inside
  * their individual rows.
  */
-function ThreadTimelineFeed(
+const MAX_RETAINED_FEED_CACHES = 8;
+const threadFeedCaches = new Map<string, ReturnType<typeof createThreadFeedCache>>();
+
+/** Reuses a thread's feed cache across reopens so recently viewed threads rebuild incrementally. */
+function acquireThreadFeedCache(threadKey: string) {
+  const existing = threadFeedCaches.get(threadKey);
+  if (existing !== undefined) {
+    threadFeedCaches.delete(threadKey);
+    threadFeedCaches.set(threadKey, existing);
+    return existing;
+  }
+  if (threadFeedCaches.size >= MAX_RETAINED_FEED_CACHES) {
+    threadFeedCaches.delete(threadFeedCaches.keys().next().value!);
+  }
+  const created = createThreadFeedCache();
+  threadFeedCaches.set(threadKey, created);
+  return created;
+}
+
+const ThreadTimelineFeed = memo(function ThreadTimelineFeed(
   props: Omit<ComponentProps<typeof ThreadFeed>, "feed"> & {
     readonly pendingCreationMessage: QueuedThreadMessage | null;
   },
@@ -478,6 +519,18 @@ function ThreadTimelineFeed(
   const locale = useLocale();
   const timelineVisibleTurnItems = useTimelineVisibleTurnItems(feedProps.detailRef);
   const structure = useQuietThreadStructure(feedProps.detailRef);
+  const fastOpeningProjection =
+    timelineVisibleTurnItems.length === 0 && structure === null
+      ? getFastOpeningThread(feedProps.environmentId, feedProps.threadId)
+      : null;
+  if (structure !== null) {
+    clearFastOpeningThread(feedProps.environmentId, feedProps.threadId);
+  }
+  const effectiveVisibleTurnItems =
+    fastOpeningProjection !== null
+      ? fastOpeningProjection.visibleTurnItems
+      : timelineVisibleTurnItems;
+  const effectiveProjection = structure?.projection ?? fastOpeningProjection;
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const threadKey = scopedThreadKey(feedProps.environmentId, feedProps.threadId);
   const hasAcknowledgedForThread = acknowledgedMessages.some(
@@ -489,17 +542,17 @@ function ThreadTimelineFeed(
       ? EMPTY_TIMELINE_SEQUENCE_ATOM
       : environmentThreadDetails.sequenceAtom(feedProps.detailRef),
   );
-  const [feedCache] = useState(createThreadFeedCache);
-  const projectedMessages = structure?.projection.messages;
+  const feedCache = acquireThreadFeedCache(threadKey);
+  const projectedMessages = effectiveProjection?.messages;
   const pendingCreation =
     pendingCreationMessage !== null &&
     !projectedMessages?.some((message) => message.id === pendingCreationMessage.messageId)
       ? [pendingThreadCreationMessage(pendingCreationMessage)]
       : [];
-  const baseFeed = buildThreadFeed(timelineVisibleTurnItems, {
+  const baseFeed = buildThreadFeed(effectiveVisibleTurnItems, {
     anchoredMessages: pendingCreation,
-    attempts: structure?.projection.attempts,
-    nodes: structure?.projection.nodes,
+    attempts: effectiveProjection?.attempts,
+    nodes: effectiveProjection?.nodes,
     cache: feedCache,
     resolve,
     locale,
@@ -516,11 +569,11 @@ function ThreadTimelineFeed(
     pendingCreation.length > 0 ? pendingCreationMessage : null,
   );
   return <ThreadFeed {...feedProps} feed={feed} />;
-}
+});
 
 // Anchors, the submitted message, follow state and pending scrolls belong to
 // one thread, so the body remounts when the thread changes.
-export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
+export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: ThreadDetailScreenProps) {
   const [statusRequests, setStatusRequests] = useState<
     Record<string, BackgroundWorkStopRequest | undefined>
   >({});
@@ -532,7 +585,7 @@ export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
       setStatusRequests={setStatusRequests}
     />
   );
-}
+});
 
 function ThreadDetailBody(
   props: ThreadDetailScreenProps & {
@@ -628,9 +681,35 @@ function ThreadDetailBody(
       setKeyboardStateSuspect(false);
     }
   };
-  const windowHeight = useWindowDimensions().height;
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const navigationHeaderHeight = useBarOverlap();
-  const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
+  const cachedNativeScreenMetrics =
+    lastNativeScreenMetrics !== null &&
+    lastNativeScreenMetrics.windowWidth === windowWidth &&
+    lastNativeScreenMetrics.windowHeight === windowHeight
+      ? lastNativeScreenMetrics.metrics
+      : null;
+  const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(
+    () => cachedNativeScreenMetrics,
+  );
+  const handleScreenMetricsChange = (next: NativeLayoutMetrics) => {
+    lastNativeScreenMetrics = { windowWidth, windowHeight, metrics: next };
+    setScreenMetrics((current) =>
+      current !== null &&
+      current.width === next.width &&
+      current.height === next.height &&
+      current.safeAreaInsets.top === next.safeAreaInsets.top &&
+      current.safeAreaInsets.bottom === next.safeAreaInsets.bottom &&
+      current.safeAreaInsets.left === next.safeAreaInsets.left &&
+      current.safeAreaInsets.right === next.safeAreaInsets.right &&
+      current.layoutMargins.top === next.layoutMargins.top &&
+      current.layoutMargins.bottom === next.layoutMargins.bottom &&
+      current.layoutMargins.left === next.layoutMargins.left &&
+      current.layoutMargins.right === next.layoutMargins.right
+        ? current
+        : next,
+    );
+  };
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
@@ -673,17 +752,26 @@ function ThreadDetailBody(
   // Aborted when the screen hides or unmounts; a hidden Activity pane keeps its state but re-runs
   // effects when shown, so each show arms a fresh scope.
   const threadScope = useRef(new AbortController());
-  const [composerHeight, setComposerHeight] = useState<number | null>(null);
+  const cachedComposerHeight =
+    lastMeasuredComposerHeight !== null && lastMeasuredComposerHeight.windowWidth === windowWidth
+      ? lastMeasuredComposerHeight.height
+      : null;
+  const [composerHeight, setComposerHeight] = useState<number | null>(() => cachedComposerHeight);
   // The composer animates its height and reports a layout every frame. The feed follows those
   // frames on the UI thread through measureComposerOverlay; this is only an estimate, so committing
   // each frame would re-render the whole screen for the length of the animation.
   const composerHeightSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleComposerHeightChange = (height: number) => {
-    setComposerHeight((current) => current ?? height);
+    lastMeasuredComposerHeight = { windowWidth, height };
+    setComposerHeight((current) =>
+      current !== null && Math.abs(current - height) <= 1 ? current : (current ?? height),
+    );
     if (composerHeightSettle.current !== null) clearTimeout(composerHeightSettle.current);
     composerHeightSettle.current = setTimeout(() => {
       composerHeightSettle.current = null;
-      setComposerHeight(height);
+      setComposerHeight((current) =>
+        current !== null && Math.abs(current - height) <= 1 ? current : height,
+      );
     }, COMPOSER_HEIGHT_SETTLE_MS);
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
@@ -762,11 +850,23 @@ function ThreadDetailBody(
     props.selectedThread.pendingBackgroundTasks,
     useDeadlinePassed(statusRequest?.retryAt ?? null),
   );
-  const [lifecycleNow, setLifecycleNow] = useState(() => new Date().toISOString());
+  const [lifecycleNowInitMs] = useState(() => Date.now());
+  const lifecycleNowInitMsRef = useRef<number>(lifecycleNowInitMs);
+  const [lifecycleNow, setLifecycleNow] = useState(() =>
+    new Date(lifecycleNowInitMs).toISOString(),
+  );
   useFocusEffect(
     useCallback(() => {
-      setLifecycleNow(new Date().toISOString());
-      const timer = setInterval(() => setLifecycleNow(new Date().toISOString()), 60_000);
+      const now = Date.now();
+      if (now - lifecycleNowInitMsRef.current >= 1_000) {
+        lifecycleNowInitMsRef.current = now;
+        setLifecycleNow(new Date(now).toISOString());
+      }
+      const timer = setInterval(() => {
+        const tick = Date.now();
+        lifecycleNowInitMsRef.current = tick;
+        setLifecycleNow(new Date(tick).toISOString());
+      }, 60_000);
       return () => clearInterval(timer);
     }, []),
   );
@@ -1231,18 +1331,38 @@ function ThreadDetailBody(
     Platform.OS === "ios"
       ? deviceType !== "duo-unfolded" || (composerOwnsKeyboard && !sidebarSearchActive)
       : !keyboardStateSuspect;
-  const estimatedOverlayHeight = composerOverlapHeight;
+  const cachedComposerOverlayHeight =
+    lastMeasuredComposerOverlay !== null &&
+    lastMeasuredComposerOverlay.windowWidth === windowWidth &&
+    lastMeasuredComposerOverlay.bottomInset === composerBottomInset
+      ? lastMeasuredComposerOverlay.height
+      : null;
+  const estimatedOverlayHeight = cachedComposerOverlayHeight ?? composerOverlapHeight;
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
   const composerOverlayRef = useAnimatedRef<Animated.View>();
   const composerRowRef = useAnimatedRef<Animated.View>();
   const composerRowHeight = useSharedValue(0);
   // Android lays the screen out below its opaque header and reports a zero
   // header height, so the window height overstates the room by the header.
-  const [screenHeight, setScreenHeight] = useState<number | null>(null);
-  const [screenWidth, setScreenWidth] = useState<number | null>(null);
+  const cachedScreenSize =
+    lastMeasuredScreenSize !== null &&
+    lastMeasuredScreenSize.windowWidth === windowWidth &&
+    lastMeasuredScreenSize.windowHeight === windowHeight
+      ? lastMeasuredScreenSize
+      : null;
+  const [screenHeight, setScreenHeight] = useState<number | null>(
+    () => cachedScreenSize?.height ?? null,
+  );
+  const [screenWidth, setScreenWidth] = useState<number | null>(
+    () => cachedScreenSize?.width ?? null,
+  );
   const handleScreenLayout = (event: LayoutChangeEvent) => {
-    setScreenHeight(event.nativeEvent.layout.height);
+    const height = Math.round(event.nativeEvent.layout.height);
     const width = Math.round(event.nativeEvent.layout.width);
+    lastMeasuredScreenSize = { windowWidth, windowHeight, width, height };
+    setScreenHeight((current) =>
+      current !== null && Math.abs(current - height) <= 1 ? current : height,
+    );
     setScreenWidth((current) =>
       current !== null && Math.abs(current - width) <= 1 ? current : width,
     );
@@ -1260,9 +1380,10 @@ function ThreadDetailBody(
     "worklet";
     const overlay = measure(composerOverlayRef);
     if (overlay === null) return;
-    const row = measure(composerRowRef);
+    const targetRowHeight = composerRowHeight.get();
+    const row = targetRowHeight > 0 ? measure(composerRowRef) : null;
     contentInsetEndAdjustment.set(
-      overlay.height + (row === null ? 0 : composerRowHeight.get() - row.height),
+      overlay.height + (row === null ? 0 : targetRowHeight - row.height),
     );
   };
   useAnimatedReaction(
@@ -1306,8 +1427,15 @@ function ThreadDetailBody(
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
     if (!questionInFlow) scheduleOnUI(measureComposerOverlay);
+    const overlay = Math.round(event.nativeEvent.layout.height);
+    if (overlay > 0 && !usageLimitsOpen) {
+      lastMeasuredComposerOverlay = {
+        windowWidth,
+        bottomInset: composerBottomInset,
+        height: overlay,
+      };
+    }
     if (!usageLimitsOpen) return;
-    const overlay = event.nativeEvent.layout.height;
     setUsageLimitsLayout((current) =>
       current.overlay === overlay ? current : { ...current, overlay },
     );
@@ -1366,7 +1494,11 @@ function ThreadDetailBody(
   );
   const userInputCoverageApplies = Platform.OS === "ios" && activeUserInputRequestId !== null;
   const questionStatusSpace = useAnimatedStyle(() => ({ height: floatingControlCoverage.value }));
-  const combinedContentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
+  const combinedContentInsetEndAdjustment = useSharedValue(
+    questionInFlow
+      ? 0
+      : estimatedOverlayHeight + Math.max(FEED_END_GAP, floatingCoverageTarget),
+  );
   useAnimatedReaction(
     () =>
       questionInFlow
@@ -1423,10 +1555,16 @@ function ThreadDetailBody(
     }
   };
   const showContent = props.showContent ?? true;
+  const [secondaryThreadEffectsReady, setSecondaryThreadEffectsReady] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers non-visual visit/haptics/theme subscriptions past the initial thread reveal frame
+  useEffect(() => {
+    const timer = setTimeout(() => setSecondaryThreadEffectsReady(true), 800);
+    return () => clearTimeout(timer);
+  }, []);
   // Showing the thread counts as viewing it, before its live shell arrives too.
   useAtomMount(
     threadVisitTracker(
-      showContent && !props.draftMode
+      secondaryThreadEffectsReady && showContent && !props.draftMode
         ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
         : null,
     ),
@@ -1806,8 +1944,12 @@ function ThreadDetailBody(
 
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
-      <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
-      {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
+      {secondaryThreadEffectsReady ? (
+        <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
+      ) : null}
+      {!usesNativeWorkspaceColumns ? (
+        <NativeLayoutObserver onChange={handleScreenMetricsChange} />
+      ) : null}
       {props.draftMode ? (
         props.draftMode.content(
           navigationHeaderHeight,
@@ -1861,7 +2003,7 @@ function ThreadDetailBody(
         <View className="flex-1" />
       )}
 
-      {showContent ? (
+      {showContent && serverBrowserEnabled ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}
           environmentId={props.environmentId}
@@ -1999,25 +2141,33 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
-                    <View
-                      // With the composer closed, the card pads the home indicator itself.
-                      style={
-                        threadHandoffClosesComposer(props.selectedThread.handoff)
-                          ? { paddingBottom: composerBottomInset }
-                          : undefined
-                      }
-                    >
-                      <ThreadHandoffCard thread={props.selectedThread} />
-                    </View>
-                    <UsageLimitRecoveryCard
-                      key={props.selectedThread.latestRun?.runId}
-                      thread={props.selectedThread}
-                      environmentId={props.environmentId}
-                    />
-                    <ChildThreadApprovals
-                      threadRef={props.selectedThreadDetailRef}
-                      maxHeight={pendingUserInputMaxHeight}
-                    />
+                    {props.selectedThread.handoff ? (
+                      <View
+                        // With the composer closed, the card pads the home indicator itself.
+                        style={
+                          threadHandoffClosesComposer(props.selectedThread.handoff)
+                            ? { paddingBottom: composerBottomInset }
+                            : undefined
+                        }
+                      >
+                        <ThreadHandoffCard thread={props.selectedThread} />
+                      </View>
+                    ) : null}
+                    {props.selectedThread.runtime?.usageLimitResetAt != null ||
+                    props.selectedThread.limitRecovery != null ||
+                    props.selectedThread.runtime?.lastErrorCode != null ? (
+                      <UsageLimitRecoveryCard
+                        key={props.selectedThread.latestRun?.runId}
+                        thread={props.selectedThread}
+                        environmentId={props.environmentId}
+                      />
+                    ) : null}
+                    {hasSubagents ? (
+                      <ChildThreadApprovals
+                        threadRef={props.selectedThreadDetailRef}
+                        maxHeight={pendingUserInputMaxHeight}
+                      />
+                    ) : null}
                     <ThreadGuestShareBar
                       threadRef={props.selectedThreadDetailRef}
                       canOperateThread={props.canOperateThread}
@@ -2045,7 +2195,7 @@ function ThreadDetailBody(
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}
-                    {props.canOperateThread ? (
+                    {props.canOperateThread && props.serverConfig?.managedPolicy !== undefined ? (
                       <ManagedRuntimeModeNotice
                         threadKey={selectedThreadKey}
                         threadRuntimeMode={props.selectedThread.runtimeMode}

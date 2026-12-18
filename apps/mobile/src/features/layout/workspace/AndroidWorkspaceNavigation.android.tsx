@@ -3,7 +3,7 @@ import {
   selectedNavigationTab,
   visibleNavigationTabs,
 } from "./navigation-tab-order";
-import { requireNativeView } from "expo";
+import { requireNativeViewManager as requireNativeView } from "expo-modules-core";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { CommonActions, useNavigation } from "@react-navigation/native";
 import {
@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
 import { rootNavigationRef } from "../../../lib/rootNavigation";
-import { useWorkspaceConnectionState } from "../../../state/workspace";
+import { useFastHasConnections } from "../../../state/fast-workspace-connections";
 import { androidWorkspaceNavigationColors } from "./android-workspace-navigation-colors";
 import {
   androidWorkspaceTabNavigationState,
@@ -99,7 +99,7 @@ export function AndroidWorkspaceNavigation(props: {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
-  const connectionState = useWorkspaceConnectionState();
+  const hasConnections = useFastHasConnections();
   const keyboardVisible = useSoftKeyboardShowing();
   const { layout } = useAdaptiveWorkspaceLayout();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
@@ -144,7 +144,7 @@ export function AndroidWorkspaceNavigation(props: {
         selectedTab={selectedTab}
         dark={themeAppearance === "dark"}
         textScale={scale}
-        newEnabled={connectionState.hasConnections}
+        newEnabled={hasConnections}
         safeAreaTop={toolbar.paddingTop}
         safeAreaBottom={insets.bottom}
         headerHeight={toolbar.height}

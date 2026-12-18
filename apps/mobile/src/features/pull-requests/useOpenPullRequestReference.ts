@@ -4,17 +4,17 @@ import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { Keyboard } from "react-native";
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useProjects } from "../../state/entities";
+import { environmentProjects } from "../../state/projects";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
 /** A pull request URL submitted in the list search opens it, as a tap on that link would. */
 export function useOpenPullRequestReference() {
-  const projects = useProjects();
   const selectDetail = useSelectWorkspaceDetail();
   return (query: string) => {
     const reference = parsePullRequestReference(query);
     if (reference === null) return false;
+    const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
     const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
     const target = resolveChangeRequestLinkTarget({
       url: reference,

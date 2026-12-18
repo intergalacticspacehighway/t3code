@@ -38,12 +38,14 @@ class T3FoldPostureView(
 ) : ExpoView(context, appContext), SensorEventListener {
   private val onHingeChange by EventDispatcher()
   private val sensorManager = context.getSystemService(SensorManager::class.java)
-  private val hingeSensor =
+  // The sensor lookup costs several binder calls, so it waits until a vertical fold appears.
+  private val hingeSensor by lazy {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       sensorManager?.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE)
     } else {
       null
     }
+  }
   private var scope: CoroutineScope? = null
   private var fold: FoldingFeature? = null
   private var listening = false
@@ -96,10 +98,11 @@ class T3FoldPostureView(
   override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
 
   private fun listen(enabled: Boolean) {
-    if (enabled == listening || hingeSensor == null) return
+    if (enabled == listening) return
+    val sensor = hingeSensor ?: return
     listening = enabled
     if (enabled) {
-      sensorManager.registerListener(this, hingeSensor, SensorManager.SENSOR_DELAY_UI)
+      sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
     } else {
       sensorManager.unregisterListener(this)
       bent = false

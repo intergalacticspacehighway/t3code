@@ -4405,31 +4405,8 @@ export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalComma
 
 export type OrchestrationV2ServerCommand = OrchestrationV2Command | OrchestrationV2InternalCommand;
 
-export const ORCHESTRATION_V2_WS_METHODS = {
-  dispatchCommand: "orchestration.dispatchCommand",
-  getTurnDiff: "orchestration.getTurnDiff",
-  getFullThreadDiff: "orchestration.getFullThreadDiff",
-  searchThreads: "orchestration.searchThreads",
-  searchThread: "orchestration.searchThread",
-  searchThreadStream: "orchestration.searchThreadStream",
-  getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
-  getThreadFamily: "orchestration.getThreadFamily",
-  getThreadTitles: "orchestration.getThreadTitles",
-  getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
-  getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
-  getOlderSettledThreads: "orchestration.getOlderSettledThreads",
-  getThreadProjection: "orchestration.getThreadProjection",
-  getWorkflowScript: "orchestration.getWorkflowScript",
-  getNativeChildWork: "orchestration.getNativeChildWork",
-  stopWorkflow: "orchestration.stopWorkflow",
-  forceStopThread: "orchestration.forceStopThread",
-  getTurnItem: "orchestration.getTurnItem",
-  launchThread: "orchestration.launchThread",
-  subscribeShell: "orchestration.subscribeShell",
-  subscribeThread: "orchestration.subscribeThread",
-  subscribeCommandOutput: "orchestration.subscribeCommandOutput",
-  subscribePromptSuggestion: "orchestration.subscribePromptSuggestion",
-} as const;
+import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2WsMethods.ts";
+export { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2WsMethods.ts";
 
 export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
   threadId: ThreadId,

@@ -1,6 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import * as SplashScreen from "expo-splash-screen";
 import { Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "./connection/catalog";
@@ -9,6 +8,11 @@ import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
+import {
+  getFastStartupCache,
+  onLiveRuntimeStart,
+  onSecondaryUiReady,
+} from "./persistence/fast-startup-cache";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
 import { shellCachesReadAtom } from "./state/shell";
@@ -22,11 +26,41 @@ const EARLY_STARTUP_CAP_MS = 25;
 // first native HTTP request before App's module graph occupies the JS thread.
 const CONNECTION_KICKOFF_YIELD_MS = 4;
 
-void SplashScreen.preventAutoHideAsync().catch(() => {});
-// The iOS splash shows the welcome art; Home fades in under it rather than cutting. Welcome
-// covers the splash with an identical first frame, so the fade is invisible there.
-if (Platform.OS === "ios") SplashScreen.setOptions({ fade: true, duration: 250 });
-prewarmDpopProofKeyPair();
+// hold the first connection attempt until Home paints its cached rows (or a cap), so
+// the socket handshake and first sync run after the rows and not between them and the launch.
+const CONNECTION_GATE_CAP_MS = 3_000;
+const CONNECTION_GATE_ENABLED = false;
+{
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const timer = setTimeout(() => release(), CONNECTION_GATE_CAP_MS);
+  const g = globalThis as {
+    __T3_LAUNCH_DEFERRAL_ARMED__?: boolean;
+    __T3_CONNECTION_GATE__?: Promise<void>;
+    __T3_RELEASE_CONNECTION_GATE__?: () => void;
+  };
+  g.__T3_LAUNCH_DEFERRAL_ARMED__ = true;
+  if (CONNECTION_GATE_ENABLED) g.__T3_CONNECTION_GATE__ = gate;
+  g.__T3_RELEASE_CONNECTION_GATE__ = () => {
+    clearTimeout(timer);
+    release();
+  };
+}
+
+// Defer DPoP ECDSA key prewarm until after Home rows paint (unused for direct connections).
+{
+  const g = globalThis as {
+    __T3_HOME_ROWS_SETTLED__?: boolean;
+    __T3_ON_HOME_ROWS_SETTLED__?: Array<() => void>;
+  };
+  if (g.__T3_HOME_ROWS_SETTLED__) {
+    prewarmDpopProofKeyPair();
+  } else {
+    (g.__T3_ON_HOME_ROWS_SETTLED__ ??= []).push(() => prewarmDpopProofKeyPair());
+  }
+}
 
 /**
  * On wide iOS layouts (iPad / unfolded columns), starts reading the remembered thread's cached
@@ -79,13 +113,27 @@ function startRememberedThreadPreopen(): () => void {
   return stop;
 }
 
-const startupDisposers = [
-  // Mounts the connection catalog and fans out to each enabled environment's cached shell
-  // and opening-session sync before App's UI module graph evaluates.
-  appAtomRegistry.mount(shellCachesReadAtom),
-  appAtomRegistry.mount(mobilePreferencesAtom),
-  startRememberedThreadPreopen(),
-];
+const fastStartupCache = getFastStartupCache();
+
+const startupDisposers: Array<() => void> = [appAtomRegistry.mount(mobilePreferencesAtom)];
+
+if (fastStartupCache.hasCachedShell) {
+  // Cached Home rows are already available synchronously from SQLite; defer mounting
+  // the heavy connection/RPC/contracts graph until right after Home paints its first frame.
+  startupDisposers.push(
+    onLiveRuntimeStart(() => {
+      startupDisposers.push(appAtomRegistry.mount(shellCachesReadAtom));
+    }),
+    onSecondaryUiReady(() => {
+      startupDisposers.push(startRememberedThreadPreopen());
+    }),
+  );
+} else {
+  startupDisposers.push(
+    appAtomRegistry.mount(shellCachesReadAtom),
+    startRememberedThreadPreopen(),
+  );
+}
 
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of startupDisposers) dispose();
@@ -99,6 +147,9 @@ let earlyStartupReady: Promise<void> | null = null;
  * offline or locked launches never stall.
  */
 export function waitForEarlyStartup(): Promise<void> {
+  if (fastStartupCache.hasCachedShell) {
+    return Promise.resolve();
+  }
   earlyStartupReady ??= new Promise<void>((resolve) => {
     let settled = false;
     let unsubCatalog: (() => void) | null = null;

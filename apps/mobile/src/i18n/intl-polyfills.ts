@@ -9,26 +9,107 @@ import "@formatjs/intl-displaynames/polyfill-force";
 import "@formatjs/intl-displaynames/locale-data/en";
 import "@formatjs/intl-pluralrules/polyfill-force";
 import "@formatjs/intl-pluralrules/locale-data/en";
-import "@formatjs/intl-pluralrules/locale-data/de";
-import "@formatjs/intl-pluralrules/locale-data/es";
-import "@formatjs/intl-pluralrules/locale-data/fr";
-import "@formatjs/intl-pluralrules/locale-data/ja";
-import "@formatjs/intl-pluralrules/locale-data/ko";
-import "@formatjs/intl-pluralrules/locale-data/pl";
-import "@formatjs/intl-pluralrules/locale-data/pt";
-import "@formatjs/intl-pluralrules/locale-data/ru";
-import "@formatjs/intl-pluralrules/locale-data/sv";
-import "@formatjs/intl-pluralrules/locale-data/zh";
 import { Platform } from "react-native";
+
+// Constructing the polyfilled PluralRules runs FormatJS locale matching (~10 ms on a
+// low-end phone) and message formatters build one per format call. Instances are immutable, so
+// share one per (locales, options), and lazy-load non-English plural locale data on first demand.
+{
+  const loadedPluralLocales = new Set<string>(["en"]);
+  const loadPluralLocale = (lang: string): void => {
+    if (loadedPluralLocales.has(lang)) return;
+    loadedPluralLocales.add(lang);
+    switch (lang) {
+      case "de":
+        require("@formatjs/intl-pluralrules/locale-data/de");
+        break;
+      case "es":
+        require("@formatjs/intl-pluralrules/locale-data/es");
+        break;
+      case "fr":
+        require("@formatjs/intl-pluralrules/locale-data/fr");
+        break;
+      case "ja":
+        require("@formatjs/intl-pluralrules/locale-data/ja");
+        break;
+      case "ko":
+        require("@formatjs/intl-pluralrules/locale-data/ko");
+        break;
+      case "pl":
+        require("@formatjs/intl-pluralrules/locale-data/pl");
+        break;
+      case "pt":
+        require("@formatjs/intl-pluralrules/locale-data/pt");
+        break;
+      case "ru":
+        require("@formatjs/intl-pluralrules/locale-data/ru");
+        break;
+      case "sv":
+        require("@formatjs/intl-pluralrules/locale-data/sv");
+        break;
+      case "zh":
+        require("@formatjs/intl-pluralrules/locale-data/zh");
+        break;
+    }
+  };
+  const ensurePluralLocalesLoaded = (locales?: Intl.LocalesArgument): void => {
+    if (locales === undefined) return;
+    const list = Array.isArray(locales) ? locales : [locales];
+    for (let i = 0; i < list.length; i++) {
+      const tag = String(list[i] ?? "");
+      const lang = tag.split(/[-_]/)[0]?.toLowerCase();
+      if (lang) loadPluralLocale(lang);
+    }
+  };
+  const PolyfilledPluralRules = Intl.PluralRules;
+  const sharedRules = new Map<string, Intl.PluralRules>();
+  const CachedPluralRules = function (
+    locales?: Intl.LocalesArgument,
+    options?: Intl.PluralRulesOptions,
+  ) {
+    const key = JSON.stringify([locales ?? null, options ?? null]);
+    let rules = sharedRules.get(key);
+    if (rules === undefined) {
+      ensurePluralLocalesLoaded(locales);
+      // "best fit" matching scores every loaded locale (~140 ms on a low-end phone); "lookup"
+      // resolves the same tags for the locales loaded above.
+      rules = new PolyfilledPluralRules(locales, { localeMatcher: "lookup", ...options });
+      sharedRules.set(key, rules);
+    }
+    return rules;
+  } as unknown as typeof Intl.PluralRules;
+  Object.setPrototypeOf(CachedPluralRules, PolyfilledPluralRules);
+  (CachedPluralRules as { prototype: Intl.PluralRules }).prototype = PolyfilledPluralRules.prototype;
+  Object.defineProperty(Intl, "PluralRules", {
+    value: CachedPluralRules,
+    writable: true,
+    configurable: true,
+  });
+}
 
 // The plural polyfill runs decimal arithmetic on every select: the markdown view asks for 101
 // counts per message it mounts (~100 ms opening a long thread) and plural messages ask per render.
 // A category depends only on the rules' resolved options and the number.
 const selectPlural = Intl.PluralRules.prototype.select;
 const rulesKeys = new WeakMap<Intl.PluralRules, string>();
+const englishCardinalRules = new WeakMap<Intl.PluralRules, boolean>();
 const categoriesByRules = new Map<string, Map<number, Intl.LDMLPluralRule>>();
 Intl.PluralRules.prototype.select = function (this: Intl.PluralRules, value: number) {
   if (typeof value !== "number") return selectPlural.call(this, value);
+  let isEnglishCardinal = englishCardinalRules.get(this);
+  if (isEnglishCardinal === undefined) {
+    const opts = this.resolvedOptions();
+    isEnglishCardinal =
+      opts.type === "cardinal" &&
+      (opts.locale === "en" || opts.locale.startsWith("en-")) &&
+      (opts.minimumFractionDigits ?? 0) === 0 &&
+      opts.minimumSignificantDigits === undefined;
+    englishCardinalRules.set(this, isEnglishCardinal);
+    rulesKeys.set(this, JSON.stringify(opts));
+  }
+  if (isEnglishCardinal && Number.isInteger(value)) {
+    return value === 1 ? "one" : "other";
+  }
   let key = rulesKeys.get(this);
   if (key === undefined) {
     key = JSON.stringify(this.resolvedOptions());

@@ -37,6 +37,7 @@ import { useDeviceType } from "../../../native/native-layout-metrics";
 import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
+import { useSecondaryUiReady } from "../../../persistence/fast-startup-cache";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
@@ -185,10 +186,13 @@ export function WorkspaceNativeTabs(props: {
     selectedSlot === -1 ? "settings" : NATIVE_WORKSPACE_TAB_SLOTS[selectedSlot]!;
   // A slot renders its body the first time it's selected. Until it has, UIKit keeps the last
   // tab's snapshot over it, so the switch never shows a half-built tab.
-  const [mountedSlots, setMountedSlots] = useState<ReadonlySet<string>>(() => new Set());
+  const [mountedSlots, setMountedSlots] = useState<ReadonlySet<string>>(
+    () => new Set([selectedScreenKey]),
+  );
   // Once the first tab is up, the others mount their headers for UIKit to put in the window
   // once: iOS 26 fades bar items in the first time they enter it, which a first visit would show.
   const [prewarm, setPrewarm] = useState(false);
+  const secondaryUiReady = useSecondaryUiReady();
   const [columnMetrics, setColumnMetrics] = useState<ReadonlyMap<string, NativeLayoutMetrics>>(
     () => new Map(),
   );
@@ -204,7 +208,7 @@ export function WorkspaceNativeTabs(props: {
   const [prewarmRequests, setPrewarmRequests] = useState<ReadonlyMap<string, number>>(
     () => new Map(),
   );
-  const prewarmReady = mountedSlots.size > 0;
+  const prewarmReady = secondaryUiReady && mountedSlots.size > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the JS thread to go idle after the first tab mounts
   useEffect(() => {
     if (!prewarmReady || prewarm) return;

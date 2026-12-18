@@ -1,13 +1,13 @@
 import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contracts";
-import { DEFAULT_SIDEBAR_PROJECT_SORT_ORDER } from "@t3tools/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { createContext, createElement, useContext, useState, type PropsWithChildren } from "react";
 
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
-import { saveMobilePreferences } from "../../state/preferences";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { saveMobilePreferencesPatch } from "../../state/preferences";
 import type { HomeProjectSortOrder } from "./homeThreadList";
+
+const DEFAULT_HOME_PROJECT_SORT_ORDER: HomeProjectSortOrder = "updated_at";
 
 export interface HomeListOptions {
   readonly selectedEnvironmentId: EnvironmentId | null;
@@ -23,10 +23,7 @@ function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
   return {
     selectedEnvironmentId: filters?.environmentId ?? null,
     selectedProjectKey: filters?.projectKey ?? null,
-    projectSortOrder:
-      DEFAULT_SIDEBAR_PROJECT_SORT_ORDER === "manual"
-        ? "updated_at"
-        : DEFAULT_SIDEBAR_PROJECT_SORT_ORDER,
+    projectSortOrder: DEFAULT_HOME_PROJECT_SORT_ORDER,
   };
 }
 
@@ -49,7 +46,8 @@ export function HomeListOptionsProvider({
   const registry = useContext(RegistryContext);
   const [optionsAtom] = useState(() => Atom.make(defaultHomeListOptions(savedFilters)));
   const options = useAtomValue(optionsAtom);
-  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const savePreferences = (patch: Parameters<typeof saveMobilePreferencesPatch>[0]) =>
+    saveMobilePreferencesPatch(patch, registry);
   // Only the scope persists; the sort order is per session. Updates read the
   // registry, so several in one event each build on the last and save it.
   const updateOptions = (patch: Partial<HomeListOptions>) => {

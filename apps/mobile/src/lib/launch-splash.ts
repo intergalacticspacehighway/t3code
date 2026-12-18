@@ -22,6 +22,19 @@ export function markLaunchSplashHidden() {
   update({ hidden: true, welcomeHeld: false });
 }
 
+/** Runs `callback` once the splash hide is sent, so launch work does not delay the first frame. */
+export function afterLaunchSplashHidden(callback: () => void) {
+  if (state.hidden) {
+    callback();
+    return;
+  }
+  const unsubscribe = subscribe(() => {
+    if (!state.hidden) return;
+    unsubscribe();
+    callback();
+  });
+}
+
 /** Whether the native launch splash is gone, so animations behind it are visible. */
 export function useLaunchSplashHidden() {
   return useSyncExternalStore(subscribe, () => state.hidden);

@@ -4,9 +4,10 @@ import {
   nativePullRequestDestination,
   pullRequestCandidateForIssueLink,
 } from "../lib/pullRequestNavigation";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useProjects, useThreadShell } from "../state/entities";
+import { environmentProjects } from "../state/projects";
 import { tryOpenWebLink } from "../lib/openExternalUrl";
 import { appAtomRegistry } from "../state/atom-registry";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -26,6 +27,88 @@ function takeLatestPress(): () => boolean {
 }
 
 type PullRequestContext = { readonly environmentId: string; readonly projectId: string };
+
+export async function navigateToPullRequestImperatively(
+  navigation: { dispatch: (action: unknown) => void },
+  url: string,
+  context: PullRequestContext | null,
+  options?: { readonly replace?: boolean },
+): Promise<boolean> {
+  const isLatestPress = takeLatestPress();
+  const replace = options?.replace;
+  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
+  const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
+  const destination = nativePullRequestDestination(url, context, projects, (environmentId) =>
+    serverConfigs.has(environmentId),
+  );
+  if (!destination) {
+    const environmentId = context && EnvironmentId.make(context.environmentId);
+    const issuesEnabled =
+      environmentId !== null &&
+      serverConfigs.get(environmentId)?.environment.capabilities.issues === true;
+    const connections =
+      issuesEnabled && isStandaloneIssueLink(url)
+        ? await runAtomCommand(
+            appAtomRegistry,
+            issueTrackerEnvironment.connections,
+            { environmentId, input: {} },
+            { reportFailure: false, reportDefect: false },
+          )
+        : null;
+    if (!isLatestPress()) return true;
+    const issue =
+      issuesEnabled && context !== null
+        ? resolveIssueLinkTarget({
+            url,
+            projects: projects.filter((project) => project.environmentId === environmentId),
+            preferredProjectId: context.projectId,
+            trackers: connections?._tag === "Success" ? connections.value : undefined,
+          })
+        : null;
+    if (!issue || !environmentId) return tryOpenWebLink(url, "pull-request");
+    const candidate = pullRequestCandidateForIssueLink(url, issue.ref);
+    if (candidate) {
+      const preview = await runAtomCommand(
+        appAtomRegistry,
+        composerPullRequests.preview,
+        { environmentId, input: candidate.target },
+        { reportFailure: false, reportDefect: false },
+      );
+      if (!isLatestPress()) return true;
+      if (preview._tag === "Success") {
+        const params = withKnownPullRequestSummary({
+          ...candidate.target,
+          environmentId,
+          ...(candidate.navigationUrl
+            ? { navigationUrl: candidate.navigationUrl, navigationId: nextLinkNavigationId() }
+            : {}),
+        });
+        if (replace) navigation.dispatch(StackActions.replace("PullRequest", params));
+        else navigation.dispatch(StackActions.push("PullRequest", params));
+        return true;
+      }
+      if (isAtomCommandInterrupted(preview)) return tryOpenWebLink(url, "pull-request");
+    }
+    const issueParams = {
+      environmentId,
+      projectId: issue.ref.projectId,
+      tracker: issue.ref.tracker,
+      ...(issue.ref.host === undefined ? {} : { host: issue.ref.host }),
+      scope: issue.ref.scope,
+      issueKey: issue.ref.key,
+    };
+    if (replace) navigation.dispatch(StackActions.replace("Issue", issueParams));
+    else navigation.dispatch(StackActions.push("Issue", issueParams));
+    return true;
+  }
+  const params = withKnownPullRequestSummary({
+    ...destination,
+    ...(destination.navigationUrl ? { navigationId: nextLinkNavigationId() } : {}),
+  });
+  if (replace) navigation.dispatch(StackActions.replace("PullRequest", params));
+  else navigation.dispatch(StackActions.push("PullRequest", params));
+  return true;
+}
 
 // Avoid useRoute so layouts without route context can open any thread's pull requests.
 export function useNavigateToPullRequest(options?: { readonly replace?: boolean }) {

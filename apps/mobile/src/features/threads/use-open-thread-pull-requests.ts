@@ -4,7 +4,6 @@ import { useMessages, useGT, select } from "gt-react-native";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
 import {
   resolveThreadPrBadgeAction,
   type ThreadPrPresentation,
@@ -15,7 +14,6 @@ export function useOpenThreadPullRequests() {
   const m = useMessages();
   const gt = useGT();
   const navigation = useNavigation();
-  const navigateToPullRequest = useNavigateToPullRequest();
   return (thread: EnvironmentThreadShell, pr: ThreadPrPresentation) => {
     if (resolveThreadPrBadgeAction(pr, m).kind === "list") {
       navigation.navigate("ThreadPullRequests", {
@@ -24,7 +22,9 @@ export function useOpenThreadPullRequests() {
       });
       return;
     }
-    void navigateToPullRequest(pr.url, {
+    const { navigateToPullRequestImperatively } =
+      require("../../native/useOpenPullRequest") as typeof import("../../native/useOpenPullRequest");
+    void navigateToPullRequestImperatively(navigation as never, pr.url, {
       environmentId: String(thread.environmentId),
       projectId: String(thread.projectId),
     }).then((opened) => {

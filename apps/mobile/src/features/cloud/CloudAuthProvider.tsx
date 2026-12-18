@@ -1,7 +1,4 @@
-import { ClerkProvider, getClerkInstance } from "@clerk/expo";
-import { resourceCache } from "@clerk/expo/resource-cache";
-import { tokenCache } from "@clerk/expo/token-cache";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { cloudAccountService, deactivateCloudRelayAccount } from "./cloudAccountService";
 import { resolveCloudPublicConfig } from "./publicConfig";
@@ -10,24 +7,40 @@ const cloudConfig = resolveCloudPublicConfig();
 // Build-time constant: null when this build has no cloud config.
 const publishableKey = cloudConfig.relay.url ? cloudConfig.clerk.publishableKey : null;
 
-if (publishableKey) {
-  // The same native singleton ClerkProvider renders with, so the service
-  // observes it for the app's lifetime without a React subscription. Clerk
-  // reads the resource cache only when this creates the singleton; without
-  // it, a launch load that fails offline is never retried.
-  cloudAccountService.attach(
-    getClerkInstance({ publishableKey, __experimental_resourceCache: resourceCache }),
-  );
-} else {
-  // Without cloud config no account can ever activate, so drop anything a
-  // previous build with cloud enabled left registered.
-  deactivateCloudRelayAccount();
+let clerkAttached = false;
+export function ensureClerkAttached() {
+  if (clerkAttached) return;
+  clerkAttached = true;
+  if (publishableKey) {
+    const { getClerkInstance } = require("@clerk/expo") as typeof import("@clerk/expo");
+    const { resourceCache } =
+      require("@clerk/expo/resource-cache") as typeof import("@clerk/expo/resource-cache");
+    cloudAccountService.attach(
+      getClerkInstance({ publishableKey, __experimental_resourceCache: resourceCache }),
+    );
+  } else {
+    deactivateCloudRelayAccount();
+  }
+}
+
+export function ClerkBootstrap() {
+  useEffect(() => {
+    ensureClerkAttached();
+  }, []);
+  return null;
 }
 
 export function CloudAuthProvider(props: { readonly children: ReactNode }) {
   if (!publishableKey) {
     return props.children;
   }
+
+  ensureClerkAttached();
+  const { ClerkProvider } = require("@clerk/expo") as typeof import("@clerk/expo");
+  const { resourceCache } =
+    require("@clerk/expo/resource-cache") as typeof import("@clerk/expo/resource-cache");
+  const { tokenCache } =
+    require("@clerk/expo/token-cache") as typeof import("@clerk/expo/token-cache");
 
   return (
     <ClerkProvider

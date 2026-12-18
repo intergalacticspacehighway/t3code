@@ -52,6 +52,47 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
 
+    Function("prefetchStartupHttp") {
+      descriptorUrls: List<String>,
+      dpopBaseUrl: String?,
+      wsUpgradeHtu: String?,
+      accessToken: String?,
+      privateKey: ByteArray?,
+      publicJwkJson: String? ->
+      T3StartupPrefetch.start(
+        descriptorUrls,
+        dpopBaseUrl,
+        wsUpgradeHtu,
+        accessToken,
+        privateKey,
+        publicJwkJson,
+      )
+    }
+
+    Function("takePrefetchedGetSync") { url: String ->
+      T3StartupPrefetch.takeGetSync(url)
+    }
+
+    AsyncFunction("takePrefetchedGetAsync").Coroutine { url: String ->
+      withContext(Dispatchers.IO) { T3StartupPrefetch.takeGetAwait(url) }
+    }
+
+    Function("hasPrefetchedPostSync") { url: String ->
+      T3StartupPrefetch.hasPostSync(url)
+    }
+
+    Function("takePrefetchedPostSync") { url: String ->
+      T3StartupPrefetch.takePostSync(url)
+    }
+
+    AsyncFunction("takePrefetchedPostAsync").Coroutine { url: String ->
+      withContext(Dispatchers.IO) { T3StartupPrefetch.takePostAwait(url) }
+    }
+
+    Function("takePrefetchedUpgradeProofSync") { htu: String, ticket: String ->
+      T3StartupPrefetch.takeUpgradeProofSync(htu, ticket)
+    }
+
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
       check(filePreviewPromise == null) { "A document viewer is already open." }
       val activity = appContext.currentActivity ?: error("The app is not active.")

@@ -31,7 +31,7 @@ const DECODE_SLICE_NS = 4_000_000n;
  * Removes each parsed thread row's pull request links from `snapshot` in place and returns
  * them in row order, for `deferPullRequests` once the rows are decoded.
  */
-function detachPullRequests(snapshot: unknown): ReadonlyArray<unknown> {
+export function detachPullRequests(snapshot: unknown): ReadonlyArray<unknown> {
   if (!Predicate.isObject(snapshot)) return [];
   const rows: unknown = snapshot.threads;
   if (!Array.isArray(rows)) return [];
@@ -43,7 +43,7 @@ function detachPullRequests(snapshot: unknown): ReadonlyArray<unknown> {
   });
 }
 
-function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
+export function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
   snapshot: S,
   rawLinks: ReadonlyArray<unknown>,
 ): S & Required<Pick<DeferredShellSnapshot, "loadPullRequests">> {

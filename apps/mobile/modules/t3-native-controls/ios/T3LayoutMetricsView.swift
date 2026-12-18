@@ -6,7 +6,8 @@ import UIKit
 final class T3LayoutMetricsView: ExpoView {
   let onMetricsChange = EventDispatcher()
   private var lastMetrics: NSDictionary?
-  private var hasHinge: Bool? = false
+  private static let hasHingeDefaultsKey = "t3.deviceHasHinge"
+  private var hasHinge: Bool? = UserDefaults.standard.bool(forKey: "t3.deviceHasHinge")
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -18,11 +19,13 @@ final class T3LayoutMetricsView: ExpoView {
     // Xcode 27.0 has Swift 6.4 but the 27.0 SDK (UIKit 9127.0.84), so gate on the SDK.
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
-      hasHinge = nil
       addInteraction(UIHingeInteraction { [weak self] _, update in
         guard let self, self.window != nil else { return }
         // Capability survives temporary detachment and does not follow the hinge angle.
         let hasHinge = self.hasHinge == true || update.hinge != nil
+        if hasHinge {
+          UserDefaults.standard.set(true, forKey: Self.hasHingeDefaultsKey)
+        }
         guard self.hasHinge != hasHinge else { return }
         self.hasHinge = hasHinge
         self.publishMetrics()
@@ -37,19 +40,7 @@ final class T3LayoutMetricsView: ExpoView {
   override func didMoveToWindow() {
     super.didMoveToWindow()
     lastMetrics = nil
-    assumeNoHingeIfSilent()
     publishMetrics()
-  }
-
-  /// UIKit only sends hinge updates on devices that have a hinge. Without this,
-  /// an ordinary iPhone never publishes and the navigator never attaches.
-  private func assumeNoHingeIfSilent() {
-    guard window != nil, hasHinge == nil else { return }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-      guard let self, self.window != nil, self.hasHinge == nil else { return }
-      self.hasHinge = false
-      self.publishMetrics()
-    }
   }
 
   override func layoutSubviews() {

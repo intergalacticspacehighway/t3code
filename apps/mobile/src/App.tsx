@@ -1,15 +1,25 @@
+import { useAuth } from "@clerk/expo";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
-import { requireNativeModule } from "expo";
+import { requireNativeModule } from "expo-modules-core";
 import { useLocale } from "gt-react-native";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AppState, Platform, StatusBar } from "react-native";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ContextType,
+  type ReactNode,
+} from "react";
+import { AppState, Platform, StatusBar, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { KeyboardProvider } from "react-native-keyboard-controller";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { KeyboardContext } from "react-native-keyboard-controller/src/context";
+import { initialWindowMetrics, SafeAreaProvider } from "react-native-safe-area-context";
 import {
   CommonActions,
   createPathConfigForStaticNavigation,
@@ -23,13 +33,14 @@ import { pipe } from "effect/Function";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { getFastStartupCache } from "./persistence/fast-startup-cache";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
 import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
 import * as Dialog from "./components/ui/Dialog";
-import { useAuth } from "@clerk/expo";
 import { environmentCatalog } from "./connection/catalog";
 import { AccountSheetHost } from "./features/layout/account-presentation";
-import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
+import { ClerkBootstrap, CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
 import { prepareNativeShowcaseCapture } from "./features/showcase/nativeShowcaseScene";
 import { installShowcaseCapture } from "./features/showcase/ShowcaseCaptureCoordinator";
 import {
@@ -96,10 +107,11 @@ import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectD
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
+  holdLaunchSplashForHomeRows,
   launchSplashHomeRowsPending,
   settleLaunchSplashHomeRows,
   splashCanHide,
-  useLaunchSplashHomeRowsPending,
+  subscribeLaunchSplashHomeRows,
 } from "./features/home/home-launch-splash";
 import {
   restoreSettingsLinkState,
@@ -132,12 +144,24 @@ if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   prepareNativeShowcaseCapture();
 }
 
-void hydrateWorkspaceSelections();
+const USE_SYNC_INITIAL_URL =
+  (Platform.OS === "android" || (Platform.OS === "ios" && !Platform.isPad)) &&
+  getFastStartupCache().hasCachedShell;
 
-const linkingConfig = {
-  initialRouteName: "Home",
-  screens: createPathConfigForStaticNavigation(RootStack, { initialRouteName: "Home" }) ?? {},
-} as const;
+if (!USE_SYNC_INITIAL_URL) {
+  void hydrateWorkspaceSelections();
+}
+
+let cachedLinkingConfig: {
+  readonly initialRouteName: "Home";
+  readonly screens: NonNullable<ReturnType<typeof createPathConfigForStaticNavigation>>;
+} | null = null;
+function getLinkingConfig() {
+  return (cachedLinkingConfig ??= {
+    initialRouteName: "Home",
+    screens: createPathConfigForStaticNavigation(RootStack, { initialRouteName: "Home" }) ?? {},
+  } as const);
+}
 
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
   return pipe(
@@ -152,24 +176,33 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
+if (getFastStartupCache().hasCachedShell) {
+  // Hold the splash screen immediately so SplashScreenCoordinator never hides before Home lays out.
+  holdLaunchSplashForHomeRows();
+}
+
 const appLinking = {
-  prefixes: [
-    Linking.createURL("/"),
-    "t3code://",
-    "t3code-dev://",
-    "t3code-preview://",
-    DEFAULT_HOSTED_APP_URL,
-  ],
+  prefixes: USE_SYNC_INITIAL_URL
+    ? ["t3code://", "t3code-dev://", "t3code-preview://", DEFAULT_HOSTED_APP_URL]
+    : [
+        Linking.createURL("/"),
+        "t3code://",
+        "t3code-dev://",
+        "t3code-preview://",
+        DEFAULT_HOSTED_APP_URL,
+      ],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
-  getInitialURL: async () =>
-    (await consumeInitialAppURL({
-      getInitialURL: () => Linking.getInitialURL(),
-      clearInitialURL: () => Linking.clearInitialURL(),
-      consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
-      cloudConfigured: hasCloudPublicConfig(),
-      isAndroid: Platform.OS === "android",
-    })) ?? (await launchWorkspaceURL()),
+  getInitialURL: USE_SYNC_INITIAL_URL
+    ? () => null
+    : async () =>
+        (await consumeInitialAppURL({
+          getInitialURL: () => Linking.getInitialURL(),
+          clearInitialURL: () => Linking.clearInitialURL(),
+          consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
+          cloudConfigured: hasCloudPublicConfig(),
+          isAndroid: Platform.OS === "android",
+        })) ?? (await launchWorkspaceURL()),
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
@@ -190,9 +223,10 @@ const appLinking = {
 };
 
 function appLinkAction(href: string): NavigationAction {
-  const state = getAppStateFromPath(href, linkingConfig);
+  const cfg = getLinkingConfig();
+  const state = getAppStateFromPath(href, cfg);
   if (!state) throw new Error(`Failed to parse the href to a navigation state (${href}).`);
-  return appLinking.getActionFromState(state, linkingConfig) ?? CommonActions.reset(state);
+  return appLinking.getActionFromState(state, cfg) ?? CommonActions.reset(state);
 }
 
 function linkToAppPath(href: string): void {
@@ -202,6 +236,12 @@ function linkToAppPath(href: string): void {
 const Navigation = createStaticNavigation(RootStack);
 
 function handleNavigationStateChange(state: NavigationState | undefined): void {
+  const settled = Boolean(
+    (globalThis as { __T3_HOME_ROWS_SETTLED__?: boolean }).__T3_HOME_ROWS_SETTLED__,
+  );
+  if (!settled && state && state.routes.length === 1 && state.routes[0]?.name === "Home") {
+    return;
+  }
   recordWorkspaceSelections(state);
   presentPendingIncomingShare();
   resolvePendingNewTaskPromptLink(state);
@@ -235,28 +275,55 @@ function installForegroundReturns(): () => void {
   return () => subscription.remove();
 }
 
-const appServiceDisposers = [
+const appServiceDisposers: Array<() => void> = [
   installUiRuntimeMemoryWarningGc(),
   installForegroundReturns(),
-  subscribeComposerDraftModelReconciliation({
-    registry: appAtomRegistry,
-    threadShellAtom: environmentThreadShells.threadShellAtom,
-    threadRefsAtom: environmentThreadShells.threadRefsAtom,
-    shellStateAtom: environmentShell.stateAtom,
-    pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
-  }),
   installAppearanceRuntime(),
-  installAgentThreadRowLayout(),
-  installSubscriptionUsageRefresh(),
-  installPermissionUpdateNotice(),
-  installThreadOutboxDelivery(),
-  installComposerAttachmentUploads(),
-  startIncomingShareInbox(),
-  installAgentNotificationNavigation(linkToAppPath),
-  installAppShortcuts(linkToAppPath),
-  installAppUpdateChecks(),
-  installShowcaseCapture(rootPathnameFromState),
 ];
+
+function startDeferredAppServices() {
+  if (rootNavigationRef.isReady()) {
+    handleNavigationStateChange(rootNavigationRef.getRootState());
+  }
+  appServiceDisposers.push(
+    installAgentThreadRowLayout(),
+    subscribeComposerDraftModelReconciliation({
+      registry: appAtomRegistry,
+      threadShellAtom: environmentThreadShells.threadShellAtom,
+      threadRefsAtom: environmentThreadShells.threadRefsAtom,
+      shellStateAtom: environmentShell.stateAtom,
+      pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
+    }),
+    installSubscriptionUsageRefresh(),
+    installPermissionUpdateNotice(),
+    installThreadOutboxDelivery(),
+    installComposerAttachmentUploads(),
+    startIncomingShareInbox(),
+    installAgentNotificationNavigation(linkToAppPath),
+    installAppShortcuts(linkToAppPath),
+    installAppUpdateChecks(),
+    installShowcaseCapture(rootPathnameFromState),
+  );
+}
+
+{
+  const g = globalThis as {
+    __T3_HOME_ROWS_SETTLED__?: boolean;
+    __T3_ON_HOME_ROWS_SETTLED__?: Array<() => void>;
+  };
+  if (g.__T3_HOME_ROWS_SETTLED__) {
+    startDeferredAppServices();
+  } else {
+    let started = false;
+    const run = () => {
+      if (started) return;
+      started = true;
+      startDeferredAppServices();
+    };
+    (g.__T3_ON_HOME_ROWS_SETTLED__ ??= []).push(run);
+    setTimeout(run, 8_000);
+  }
+}
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();
 });
@@ -264,6 +331,26 @@ disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.ho
 // Cached shells are local reads that end in a fraction of this time; the limit keeps a failed
 // read, or a list that does not lay out, from holding the splash screen.
 const SPLASH_WAIT_MS = 1_500;
+
+type NativeRuntimeScheduler = {
+  readonly unstable_ImmediatePriority: unknown;
+  readonly unstable_scheduleCallback: (priority: unknown, callback: () => void) => unknown;
+};
+
+// Fabric hands a commit to the UI thread when the JS task that made it ends, so `hide()` called
+// in that task can remove the splash a frame before the commit mounts. A new runtime-scheduler
+// task runs right after that handoff, without waiting for a frame like a timer does.
+function hideSplashAfterThisTask() {
+  const scheduler = (globalThis as { nativeRuntimeScheduler?: NativeRuntimeScheduler })
+    .nativeRuntimeScheduler;
+  const hide = () => {
+    void SplashScreen.hide();
+    markLaunchSplashHidden();
+  };
+  if (scheduler) scheduler.unstable_scheduleCallback(scheduler.unstable_ImmediatePriority, hide);
+  else setTimeout(hide, 0);
+}
+
 // Bundled images decode in a few frames; Welcome must open before the splash hold ends.
 const WELCOME_PRELOAD_MS = 1_500;
 
@@ -302,14 +389,18 @@ function ConnectLaunch() {
   return <SplashScreenCoordinator welcomePending={pending} />;
 }
 
+const FAST_SHELL_CACHES_READ_ATOM = Atom.make(true);
+
 function SplashScreenCoordinator({
   welcomePending = false,
 }: {
   readonly welcomePending?: boolean;
 }) {
+  const hasFastCache = getFastStartupCache().hasCachedShell;
   const { isReady } = useAppearancePreferences();
-  const shellCachesRead = useAtomValue(shellCachesReadAtom);
-  const homeRowsPending = useLaunchSplashHomeRowsPending();
+  const shellCachesRead = useAtomValue(
+    hasFastCache ? FAST_SHELL_CACHES_READ_ATOM : shellCachesReadAtom,
+  );
   const [waitEnded, setWaitEnded] = useState(false);
   const welcomeHeld = useLaunchSplashWelcomeHeld();
   const hidden = useRef(false);
@@ -320,12 +411,20 @@ function SplashScreenCoordinator({
     return () => clearTimeout(timer);
   }, []);
 
+  // Home settles its rows in the list's onLoad, a layout effect. Reading the store re-renders this
+  // component in the next commit, which also moves the rows to their measured positions.
+  const homeRowsPending = useSyncExternalStore(
+    subscribeLaunchSplashHomeRows,
+    launchSplashHomeRowsPending,
+  );
+
+  // A layout effect hides the splash as soon as that commit lands, so it goes with the finished rows.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides the native splash screen once preferences have loaded and the cached rows are laid out
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canHide = splashCanHide({
       preferencesReady: isReady,
       shellCachesRead,
-      // Home holds the splash in a layout effect of the commit that gives it rows. That can be
+      // Home holds the splash in a layout effect of the commit that gives it rows, which can be
       // this commit, after this render read the store.
       homeRowsPending: homeRowsPending || launchSplashHomeRowsPending(),
       waitEnded,
@@ -335,9 +434,8 @@ function SplashScreenCoordinator({
     if (welcomeHeld || launchSplashWelcomeHeld()) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
-    void SplashScreen.hide();
-    markLaunchSplashHidden();
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomeHeld, welcomePending]);
+    hideSplashAfterThisTask();
+  }, [homeRowsPending, isReady, shellCachesRead, waitEnded, welcomeHeld, welcomePending]);
 
   return null;
 }
@@ -354,23 +452,118 @@ function QuickActionsLanguage() {
   return null;
 }
 
+function useAfterHomeRowsSettled(): boolean {
+  const [settled, setSettled] = useState(() =>
+    Boolean((globalThis as { __T3_HOME_ROWS_SETTLED__?: boolean }).__T3_HOME_ROWS_SETTLED__),
+  );
+  useEffect(() => {
+    if (settled) return;
+    const g = globalThis as {
+      __T3_HOME_ROWS_SETTLED__?: boolean;
+      __T3_ON_HOME_ROWS_SETTLED__?: Array<() => void>;
+    };
+    if (g.__T3_HOME_ROWS_SETTLED__) {
+      setSettled(true);
+      return;
+    }
+    const cb = () => setSettled(true);
+    if (!g.__T3_ON_HOME_ROWS_SETTLED__) {
+      g.__T3_ON_HOME_ROWS_SETTLED__ = [];
+    }
+    const list = g.__T3_ON_HOME_ROWS_SETTLED__;
+    list.push(cb);
+    const timer = setTimeout(cb, 8_000);
+    return () => {
+      clearTimeout(timer);
+      const idx = list.indexOf(cb);
+      if (idx >= 0) list.splice(idx, 1);
+    };
+  }, [settled]);
+  return settled;
+}
+
 export default function App() {
+  const afterHomeRows = useAfterHomeRowsSettled();
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
-      <CloudAuthProvider>
-        <AppearancePreferencesProvider>
-          <I18nProvider>
-            <AppContent />
-          </I18nProvider>
-        </AppearancePreferencesProvider>
-      </CloudAuthProvider>
+      <AppearancePreferencesProvider>
+        <I18nProvider>
+          <AppContent afterHomeRows={afterHomeRows} />
+        </I18nProvider>
+      </AppearancePreferencesProvider>
     </RegistryContext.Provider>
   );
 }
 
-function AppContent() {
+function KeyboardContextExporter(props: {
+  readonly onContext: (ctx: ContextType<typeof KeyboardContext>) => void;
+}) {
+  const ctx = useContext(KeyboardContext);
+  useLayoutEffect(() => {
+    props.onContext(ctx);
+  }, [ctx, props.onContext]);
+  return null;
+}
+
+function DeferredKeyboardControllerHost(props: {
+  readonly statusBarTranslucent?: boolean;
+  readonly onContext: (ctx: ContextType<typeof KeyboardContext>) => void;
+}) {
+  const { KeyboardProvider } =
+    require("react-native-keyboard-controller") as typeof import("react-native-keyboard-controller");
+  return (
+    <View
+      pointerEvents="none"
+      style={{ position: "absolute", width: 0, height: 0, overflow: "hidden" }}
+    >
+      <KeyboardProvider statusBarTranslucent={props.statusBarTranslucent}>
+        <KeyboardContextExporter onContext={props.onContext} />
+      </KeyboardProvider>
+    </View>
+  );
+}
+
+function DeferredKeyboardProvider(props: {
+  readonly afterHomeRows: boolean;
+  readonly statusBarTranslucent?: boolean;
+  readonly children: ReactNode;
+}) {
+  const defaultCtx = useContext(KeyboardContext);
+  const [liveCtx, setLiveCtx] = useState<ContextType<typeof KeyboardContext>>(defaultCtx);
+  return (
+    <View style={{ flex: 1 }}>
+      {props.afterHomeRows ? (
+        <DeferredKeyboardControllerHost
+          statusBarTranslucent={props.statusBarTranslucent}
+          onContext={setLiveCtx}
+        />
+      ) : null}
+      <KeyboardContext.Provider value={liveCtx}>{props.children}</KeyboardContext.Provider>
+    </View>
+  );
+}
+
+function AppContent(props: { readonly afterHomeRows: boolean }) {
+  const { afterHomeRows } = props;
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+
+  // Handle cold-start deep links without blocking Home frame 0 on async Linking.getInitialURL().
+  useEffect(() => {
+    if (!USE_SYNC_INITIAL_URL || !afterHomeRows) return;
+    void hydrateWorkspaceSelections();
+    void consumeInitialAppURL({
+      getInitialURL: () => Linking.getInitialURL(),
+      clearInitialURL: () => Linking.clearInitialURL(),
+      consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
+      cloudConfigured: hasCloudPublicConfig(),
+      isAndroid: Platform.OS === "android",
+    }).then((url) => {
+      if (url && shouldHandleAppLink(url, hasCloudPublicConfig())) {
+        linkToAppPath(url);
+      }
+    });
+  }, [afterHomeRows]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -382,39 +575,53 @@ function AppContent() {
 
   return (
     <>
-      {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
-      <QuickActionsLanguage />
-      <SubscriptionUsageCoordinator />
-      <ConnectDeviceApprovalCoordinator />
+      {afterHomeRows ? <ClerkBootstrap /> : null}
+      {afterHomeRows && hasCloudPublicConfig() ? (
+        <CloudAuthProvider>
+          <ConnectLaunch />
+        </CloudAuthProvider>
+      ) : (
+        <SplashScreenCoordinator />
+      )}
+      {afterHomeRows ? <QuickActionsLanguage /> : null}
+      {afterHomeRows ? <SubscriptionUsageCoordinator /> : null}
+      {afterHomeRows ? <ConnectDeviceApprovalCoordinator /> : null}
       <GestureHandlerRootView
         className="flex-1"
         onTouchStartCapture={perfProbe?.touchStart}
         onTouchEndCapture={perfProbe?.touchEnd}
         onTouchCancelCapture={perfProbe?.touchEnd}
       >
-        <KeyboardProvider statusBarTranslucent>
-          <SafeAreaProvider>
+        <DeferredKeyboardProvider afterHomeRows={afterHomeRows} statusBarTranslucent>
+          <SafeAreaProvider initialMetrics={initialWindowMetrics}>
             <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
-            <GlobalVoiceInputControl>
-              <NativeLayoutMetricsProvider>
-                <Navigation
-                  ref={attachRootNavigation}
-                  linking={appLinking}
-                  onReady={handleNavigationReady}
-                  theme={navigationTheme}
-                  onStateChange={handleNavigationStateChange}
-                />
-                <Dialog.Host />
-                <ThreadArrangementHost />
-                <AccountSheetHost />
-                <ProjectChipIconRasterizer />
-              </NativeLayoutMetricsProvider>
-            </GlobalVoiceInputControl>
+            <NativeLayoutMetricsProvider>
+              <Navigation
+                ref={attachRootNavigation}
+                linking={appLinking}
+                onReady={handleNavigationReady}
+                theme={navigationTheme}
+                onStateChange={handleNavigationStateChange}
+              />
+              <Dialog.Host />
+              {afterHomeRows ? <ThreadArrangementHost /> : null}
+              {afterHomeRows ? (
+                <CloudAuthProvider>
+                  <AccountSheetHost />
+                </CloudAuthProvider>
+              ) : null}
+              {afterHomeRows ? <ProjectChipIconRasterizer /> : null}
+            </NativeLayoutMetricsProvider>
+            {afterHomeRows ? <GlobalVoiceInputControl>{null}</GlobalVoiceInputControl> : null}
             <OverlayPortalHost />
-            {hasCloudPublicConfig() ? <WelcomeAfterSignOut /> : null}
+            {afterHomeRows && hasCloudPublicConfig() ? (
+              <CloudAuthProvider>
+                <WelcomeAfterSignOut />
+              </CloudAuthProvider>
+            ) : null}
           </SafeAreaProvider>
-        </KeyboardProvider>
+        </DeferredKeyboardProvider>
       </GestureHandlerRootView>
     </>
   );

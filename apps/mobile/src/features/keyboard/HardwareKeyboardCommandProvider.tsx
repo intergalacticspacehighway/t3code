@@ -1,3 +1,4 @@
+import { useQuietThreadShell } from "../../state/entities";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
@@ -22,7 +23,8 @@ import {
   workspaceHasColumns,
 } from "../layout/workspace/workspace-selection-store";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
-import { useQuietThreadShell } from "../../state/entities";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
 import { GitActionProgressOverlay } from "../threads/GitActionProgressOverlay";
 import { CommandPalette } from "./CommandPalette";
@@ -50,6 +52,17 @@ export function HardwareKeyboardCommandOverlay() {
   return use(CommandPaletteContext);
 }
 
+function ActiveThreadShellBridge(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onThread: (thread: EnvironmentThreadShell | null) => void;
+}) {
+  const thread = useQuietThreadShell(props.threadRef);
+  useEffect(() => {
+    props.onThread(thread);
+  }, [props.onThread, thread]);
+  return null;
+}
+
 export function HardwareKeyboardCommandProvider({
   children,
   pathname,
@@ -59,8 +72,8 @@ export function HardwareKeyboardCommandProvider({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const activeThreadRef = useMemo(() => parseActiveThreadPath(pathname), [pathname]);
-  // Quiet, so a streaming thread does not rebuild the copy target, `onCommand` and the palette.
-  const activeThread = useQuietThreadShell(activeThreadRef);
+  const [activeThreadState, setActiveThreadState] = useState<EnvironmentThreadShell | null>(null);
+  const activeThread = activeThreadRef === null ? null : activeThreadState;
   const copyTarget = useMemo(
     () =>
       activeThreadRef === null
@@ -206,10 +219,18 @@ export function HardwareKeyboardCommandProvider({
 
   return (
     <CommandPaletteContext value={palette}>
+      {activeThreadRef !== null ? (
+        <ActiveThreadShellBridge
+          threadRef={activeThreadRef}
+          onThread={setActiveThreadState}
+        />
+      ) : null}
       <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onCommand}>
         {children}
       </T3KeyboardCommands>
-      <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />
+      {copyFeedback.phase !== "idle" ? (
+        <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />
+      ) : null}
     </CommandPaletteContext>
   );
 }

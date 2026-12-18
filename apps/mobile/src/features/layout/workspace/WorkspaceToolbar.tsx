@@ -2,7 +2,7 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
 import { useFocusEffect, useIsFocused, useNavigationState } from "@react-navigation/native";
-import { use, useCallback, useEffect, useRef } from "react";
+import { use, useCallback, useEffect, useRef, type ReactNode } from "react";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
@@ -32,6 +32,24 @@ const SEARCH_LABELS = {
   settings: msg("Search settings"),
 } as const;
 
+function SettingsToolbarRight(props: {
+  readonly searchButton: ReactNode;
+  readonly showSpacer: boolean;
+  readonly composeButton: ReactNode;
+  readonly headerComposeButton: ReactNode;
+}) {
+  const settingsMenu = useSettingsEnvironmentMenu();
+  return (
+    <Toolbar placement="right">
+      {props.searchButton}
+      {props.showSpacer ? <Toolbar.Spacer width={8} /> : null}
+      {createNativeHeaderMenu(settingsMenu)}
+      {props.composeButton}
+      {props.headerComposeButton}
+    </Toolbar>
+  );
+}
+
 export function WorkspaceToolbar(props: {
   readonly onNewTask: () => void;
   readonly sidebar?: boolean;
@@ -55,7 +73,6 @@ export function WorkspaceToolbar(props: {
   const { panes } = useWorkspacePaneState();
   const searchRef = useRef<SearchBarCommands>(null);
   const openPullRequestReference = useOpenPullRequestReference();
-  const settingsMenu = useSettingsEnvironmentMenu();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
   const tab = workspace.state.tabs[selectedTab];
@@ -233,13 +250,12 @@ export function WorkspaceToolbar(props: {
       />
       {/* UIKit lays trailing items out from the edge inward. */}
       {workspace.settingsOpen ? (
-        <Toolbar placement="right">
-          {searchButton}
-          {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
-          {createNativeHeaderMenu(settingsMenu)}
-          {nativeToolbarCompose ? composeButton : null}
-          {headerComposeButton}
-        </Toolbar>
+        <SettingsToolbarRight
+          searchButton={searchButton}
+          showSpacer={nativeToolbarCompose && foldedSearch}
+          composeButton={nativeToolbarCompose ? composeButton : null}
+          headerComposeButton={headerComposeButton}
+        />
       ) : (
         <Toolbar placement="right">
           {searchButton}

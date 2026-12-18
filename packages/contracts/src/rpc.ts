@@ -531,283 +531,24 @@ import {
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
-export const WS_METHODS = {
-  projectsListEntries: "projects.listEntries",
-  projectsListIgnoredFiles: "projects.listIgnoredFiles",
-  projectsReadFile: "projects.readFile",
-  projectsSearchContents: "projects.searchContents",
-  projectsSearchEntries: "projects.searchEntries",
-  projectsWriteFile: "projects.writeFile",
-  projectsMutate: "projects.mutate",
-  projectsEnsureScratch: "projects.ensureScratch",
-  projectsCreateNew: "projects.createNew",
-  projectsCreateFromThread: "projects.createFromThread",
-  threadsMoveWorkspace: "threads.moveWorkspace",
-
-  shellOpenInEditor: "shell.openInEditor",
-
-  filesystemBrowse: "filesystem.browse",
-  workspaceListFolders: "workspace.listFolders",
-  workspaceScanFolders: "workspace.scanFolders",
-  workspaceTaskFolder: "workspace.taskFolder",
-  workspaceAddTaskFolderRepository: "workspace.addTaskFolderRepository",
-  workspaceLayoutCommands: "workspace.layoutCommands",
-  workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
-  filesystemGetMetadata: "filesystem.getMetadata",
-  agentSessionsScan: "agentSessions.scan",
-  agentSessionsImport: "agentSessions.import",
-  assetsCreateUrl: "assets.createUrl",
-  assetsPersistChatAttachments: "assets.persistChatAttachments",
-  attachmentsCreateUploadUrl: "attachments.createUploadUrl",
-  attachmentsDelete: "attachments.delete",
-
-  mcpAppsCallTool: "mcpApps.callTool",
-  mcpAppsToolInfo: "mcpApps.toolInfo",
-  mcpAppsReadResource: "mcpApps.readResource",
-  mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
-
-  providerUploadFeedback: "provider.uploadFeedback",
-  providerMcpSignInStart: "provider.mcpSignIn.start",
-  mcpGatewayServers: "mcpGateway.servers",
-  mcpServerIcons: "mcpGateway.serverIcons",
-  mcpGatewaySignInStart: "mcpGateway.signIn.start",
-  mcpGatewaySignInComplete: "mcpGateway.signIn.complete",
-  mcpGatewaySignOut: "mcpGateway.signOut",
-  providerMcpSignInComplete: "provider.mcpSignIn.complete",
-  providerAuthStart: "provider.auth.start",
-  providerConsumeResetCredit: "provider.consumeResetCredit",
-  providerAuthComplete: "provider.auth.complete",
-  chatGptReconnectProfile: "provider.chatgpt.reconnect-profile",
-  chatGptImportProfile: "provider.chatgpt.import-profile",
-  chatGptHandoffSubscribe: "provider.chatgpt.handoff.subscribe",
-  providerAuthRespond: "provider.auth.respond",
-  providerAuthCancel: "provider.auth.cancel",
-  providerAuthRemoveMethod: "provider.auth.removeMethod",
-  providerAuthLogout: "provider.auth.logout",
-  providerAuthSubscribe: "provider.auth.subscribe",
-  providerInstallStart: "provider.install.start",
-  providerInstallCancel: "provider.install.cancel",
-  providerInstallSubscribe: "provider.install.subscribe",
-  providerInstallRemove: "provider.install.remove",
-
-  vcsPull: "vcs.pull",
-  vcsRefreshStatus: "vcs.refreshStatus",
-  vcsListRefs: "vcs.listRefs",
-  vcsCreateWorktree: "vcs.createWorktree",
-  vcsRemoveWorktree: "vcs.removeWorktree",
-  vcsCreateRef: "vcs.createRef",
-  vcsSwitchRef: "vcs.switchRef",
-  vcsInit: "vcs.init",
-
-  gitRunStackedAction: "git.runStackedAction",
-  gitResolvePullRequest: "git.resolvePullRequest",
-  gitPreparePullRequestThread: "git.preparePullRequestThread",
-
-  reviewGetBranchCommits: "review.getBranchCommits",
-  reviewGetDiffPreview: "review.getDiffPreview",
-  reviewGetDiffFileContents: "review.getDiffFileContents",
-
-  terminalOpen: "terminal.open",
-  terminalAttach: "terminal.attach",
-  terminalObserve: "terminal.observe",
-  terminalWrite: "terminal.write",
-  terminalResize: "terminal.resize",
-  terminalClear: "terminal.clear",
-  terminalClose: "terminal.close",
-
-  previewOpen: "preview.open",
-  previewResize: "preview.resize",
-  previewAdjust: "preview.adjust",
-  previewClose: "preview.close",
-  previewList: "preview.list",
-  previewClearProfile: "preview.clearProfile",
-  previewReportProfiles: "preview.reportProfiles",
-  previewReportStatus: "preview.reportStatus",
-  previewStopLocalServer: "preview.stopLocalServer",
-
-  deviceConfigure: "device.configure",
-  deviceList: "device.list",
-  deviceTestHost: "device.testHost",
-  deviceEasAccount: "device.easAccount",
-  deviceSimlockIdentity: "device.simlockIdentity",
-  deviceOpen: "device.open",
-  deviceClose: "device.close",
-  deviceShutdown: "device.shutdown",
-  deviceDetail: "device.detail",
-  deviceAction: "device.action",
-
-  serverProbe: "server.probe",
-  serverGetConfig: "server.getConfig",
-  serverGetNpmRelease: "server.getNpmRelease",
-  serverRefreshProviders: "server.refreshProviders",
-  toolsList: "tools.list",
-  toolsAgentMcpServers: "tools.agentMcpServers",
-  serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
-  serverUpdateProvider: "server.updateProvider",
-  serverUpdateServer: "server.updateServer",
-  serverUpdateServerWithProgress: "server.updateServerWithProgress",
-  serverCommitDesktopUpdate: "server.commitDesktopUpdate",
-  serverUpsertKeybinding: "server.upsertKeybinding",
-  serverRemoveKeybinding: "server.removeKeybinding",
-  serverRunStorageCleanup: "server.runStorageCleanup",
-  serverGetStorageCleanupReport: "server.getStorageCleanupReport",
-  serverGetDatabaseStorage: "server.getDatabaseStorage",
-  serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
-  peerLinksList: "peerLinks.list",
-  peerLinksNames: "peerLinks.names",
-  threadHandoffOptions: "threadHandoff.options",
-  threadHandoffStart: "threadHandoff.start",
-  threadHandoffCancel: "threadHandoff.cancel",
-  threadHandoffAdopt: "threadHandoff.adopt",
-  peerLinksLink: "peerLinks.link",
-  peerLinksUnlink: "peerLinks.unlink",
-  peerLinksAnswerRequest: "peerLinks.answerRequest",
-  peerLinksSubscribeThread: "peerLinks.subscribeThread",
-  peerLinksThreadHistoryPage: "peerLinks.threadHistoryPage",
-  peerLinksThreadItem: "peerLinks.threadItem",
-  peerLinksPairClient: "peerLinks.pairClient",
-  peerLinksPairLink: "peerLinks.pairLink",
-  serverGetSettings: "server.getSettings",
-  serverUpdateSettings: "server.updateSettings",
-  serverDiscoverSourceControl: "server.discoverSourceControl",
-  serverCheckSecretSource: "server.checkSecretSource",
-  serverSearchAcpRegistry: "server.searchAcpRegistry",
-  serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
-  serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
-  serverAcceptAcpRegistryUrlAuth: "server.acceptAcpRegistryUrlAuth",
-  serverListAcpRegistrySessions: "server.listAcpRegistrySessions",
-  serverImportAcpRegistrySession: "server.importAcpRegistrySession",
-  serverDeleteAcpRegistrySession: "server.deleteAcpRegistrySession",
-  serverListAcpRegistryProviders: "server.listAcpRegistryProviders",
-  serverSetAcpRegistryProvider: "server.setAcpRegistryProvider",
-  serverDisableAcpRegistryProvider: "server.disableAcpRegistryProvider",
-  serverLogoutAcpRegistry: "server.logoutAcpRegistry",
-  serverGetTraceDiagnostics: "server.getTraceDiagnostics",
-  serverGetProcessDiagnostics: "server.getProcessDiagnostics",
-  serverGetHostResources: "server.getHostResources",
-  serverGetProcessResourceHistory: "server.getProcessResourceHistory",
-  serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
-  serverRetryResourceTelemetry: "server.retryResourceTelemetry",
-  serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
-  serverListTextGeneratorModels: "server.listTextGeneratorModels",
-  serverPrepareTriage: "server.prepareTriage",
-  serverSignalProcess: "server.signalProcess",
-  serverReportClientActivity: "server.reportClientActivity",
-  serverGetUsageSummary: "server.getUsageSummary",
-  serverRefreshUsageRates: "server.refreshUsageRates",
-
-  workflowsSubscribe: "workflows.subscribe",
-  workflowsCounts: "workflows.counts",
-  workflowsGet: "workflows.get",
-  workflowsAbout: "workflows.about",
-  workflowsAnswer: "workflows.answer",
-  workflowsResume: "workflows.resume",
-  workflowsCancel: "workflows.cancel",
-  workflowsGetDefinition: "workflows.getDefinition",
-  workflowsSaveDefinition: "workflows.saveDefinition",
-  workflowsDeleteDefinition: "workflows.deleteDefinition",
-
-  scheduledTasksSubscribe: "scheduledTasks.subscribe",
-  homeWidgetsSubscribe: "homeWidgets.subscribe",
-  homeWidgetsDelete: "homeWidgets.delete",
-  homeWidgetsApplyEdits: "homeWidgets.applyEdits",
-  scheduledTasksUpsert: "scheduledTasks.upsert",
-  scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
-  scheduledTasksDelete: "scheduledTasks.delete",
-  scheduledTasksRunNow: "scheduledTasks.runNow",
-  scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
-  secretsAnswerRequest: "secrets.answerRequest",
-  agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
-  guestShareCreate: "guestShare.create",
-  scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
-  scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
-
-  cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
-  cloudInstallRelayClient: "cloud.installRelayClient",
-
-  pullRequestsList: "pullRequests.list",
-  pullRequestsListStats: "pullRequests.listStats",
-  pullRequestsFilterOptions: "pullRequests.filterOptions",
-  pullRequestsSummary: "pullRequests.summary",
-  pullRequestsRouting: "pullRequests.routing",
-  pullRequestsRoutingIdentity: "pullRequests.routingIdentity",
-  pullRequestsStack: "pullRequests.stack",
-  pullRequestsLinkedThreads: "pullRequests.linkedThreads",
-  pullRequestsDetail: "pullRequests.detail",
-  pullRequestsPreview: "pullRequests.preview",
-  pullRequestsChecks: "pullRequests.checks",
-  pullRequestsActivity: "pullRequests.activity",
-  pullRequestsReviewGuide: "pullRequests.reviewGuide",
-  pullRequestsGenerateReviewGuide: "pullRequests.generateReviewGuide",
-  pullRequestsThreadComments: "pullRequests.threadComments",
-  pullRequestsDiffFileContents: "pullRequests.diffFileContents",
-  pullRequestsFilesViewed: "pullRequests.filesViewed",
-  pullRequestsChangeBreakdown: "pullRequests.changeBreakdown",
-  pullRequestsSetFilesViewed: "pullRequests.setFilesViewed",
-  pullRequestsRunAction: "pullRequests.runAction",
-  pullRequestsUpdate: "pullRequests.update",
-  pullRequestsComment: "pullRequests.comment",
-  pullRequestsUpdateComment: "pullRequests.updateComment",
-  pullRequestsSubmitReview: "pullRequests.submitReview",
-  pullRequestsReplyToThread: "pullRequests.replyToThread",
-  pullRequestsSetThreadResolution: "pullRequests.setThreadResolution",
-  pullRequestsSetReaction: "pullRequests.setReaction",
-  pullRequestsInvalidate: "pullRequests.invalidate",
-  pullRequestsReportState: "pullRequests.reportState",
-  pullRequestsSubscribeRefreshes: "pullRequests.subscribeRefreshes",
-  pullRequestsSubscribeLinkedThreadRefreshes: "pullRequests.subscribeLinkedThreadRefreshes",
-  pullRequestsReviewerCandidates: "pullRequests.reviewerCandidates",
-  pullRequestsRequestReviewers: "pullRequests.requestReviewers",
-  pullRequestsLabelCandidates: "pullRequests.labelCandidates",
-  pullRequestsSetLabels: "pullRequests.setLabels",
-
-  // Issue tracking methods
-  issuesList: "issues.list",
-  issuesDetail: "issues.detail",
-  issuesSummaries: "issues.summaries",
-  issuesComments: "issues.comments",
-  issuesTemplates: "issues.templates",
-  issuesCandidates: "issues.candidates",
-  issuesCreate: "issues.create",
-  issuesComment: "issues.comment",
-  issuesUpdate: "issues.update",
-  issuesSetState: "issues.setState",
-  issuesReact: "issues.react",
-  issuesLinkedThreads: "issues.linkedThreads",
-  issueTrackersList: "issueTrackers.list",
-  issueTrackersConnect: "issueTrackers.connect",
-  issueTrackersBindProject: "issueTrackers.bindProject",
-
-  sourceControlLookupRepository: "sourceControl.lookupRepository",
-  sourceControlCloneRepository: "sourceControl.cloneRepository",
-  sourceControlPublishRepository: "sourceControl.publishRepository",
-  sourceControlPublishHost: "sourceControl.publishHost",
-  sourceControlSignInStart: "sourceControl.signInStart",
-  sourceControlSignInWait: "sourceControl.signInWait",
-  sourceControlSignInCancel: "sourceControl.signInCancel",
-  sourceControlAppAccess: "sourceControl.appAccess",
-  sourceControlStarred: "sourceControl.starred",
-  sourceControlStar: "sourceControl.star",
-  projectCloneStart: "projectClone.start",
-  projectCloneCancel: "projectClone.cancel",
-  projectCloneRetry: "projectClone.retry",
-  subscribeProjectClones: "subscribeProjectClones",
-
-  subscribeVcsStatus: "subscribeVcsStatus",
-  subscribeVcsBranch: "subscribeVcsBranch",
-  vcsRefreshBranch: "vcs.refreshBranch",
-  subscribeWorktreeSetup: "subscribeWorktreeSetup",
-  worktreeSetupCancel: "worktreeSetup.cancel",
-  subscribeTerminalMetadata: "subscribeTerminalMetadata",
-  subscribePreviewEvents: "subscribePreviewEvents",
-  subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
-  subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
-  subscribeDeviceState: "subscribeDeviceState",
-  subscribeServerConfig: "subscribeServerConfig",
-  subscribeServerLifecycle: "subscribeServerLifecycle",
-  subscribeAuthAccess: "subscribeAuthAccess",
-  subscribeResourceTelemetry: "subscribeResourceTelemetry",
-} as const;
+import { WS_METHODS } from "./wsMethods.ts";
+export { WS_METHODS } from "./wsMethods.ts";
+import {
+  RpcScopeAuthorization,
+  WsOrchestrationV2SubscribeShellRpc,
+  WsServerGetConfigRpc,
+  WsServerProbeRpc,
+  WsServerReportClientActivityRpc,
+  WsSubscribeServerConfigRpc,
+} from "./bootRpc.ts";
+export {
+  RpcScopeAuthorization,
+  WsOrchestrationV2SubscribeShellRpc,
+  WsServerGetConfigRpc,
+  WsServerProbeRpc,
+  WsServerReportClientActivityRpc,
+  WsSubscribeServerConfigRpc,
+} from "./bootRpc.ts";
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
   payload: ServerUpsertKeybindingInput,
@@ -821,19 +562,7 @@ const WsServerRemoveKeybindingRpc = Rpc.make(WS_METHODS.serverRemoveKeybinding, 
   error: Schema.Union([KeybindingsConfigError, EnvironmentAuthorizationError]),
 });
 
-const WsServerProbeRpc = Rpc.make(WS_METHODS.serverProbe, {
-  payload: Schema.Struct({}),
-  success: Schema.Struct({
-    serverTime: Schema.optionalKey(IsoDateTime),
-  }),
-  error: EnvironmentAuthorizationError,
-});
 
-const WsServerGetConfigRpc = Rpc.make(WS_METHODS.serverGetConfig, {
-  payload: Schema.Struct({}),
-  success: ServerConfig,
-  error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),
-});
 
 export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProviders, {
   payload: Schema.Struct({
@@ -1362,10 +1091,6 @@ const WsCloudInstallRelayClientRpc = Rpc.make(WS_METHODS.cloudInstallRelayClient
   stream: true,
 });
 
-const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientActivity, {
-  payload: ClientActivityReportInput,
-  error: EnvironmentAuthorizationError,
-});
 
 const PullRequestRpcError = Schema.Union([
   PullRequestUnavailableError,
@@ -2480,15 +2205,6 @@ const WsOrchestrationV2LaunchThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.la
   error: Schema.Union([OrchestrationV2ThreadLaunchError, EnvironmentAuthorizationError]),
 });
 
-export const WsOrchestrationV2SubscribeShellRpc = Rpc.make(
-  ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-  {
-    payload: OrchestrationV2RpcSchemas.subscribeShell.input,
-    success: OrchestrationV2RpcSchemas.subscribeShell.output,
-    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
-    stream: true,
-  },
-);
 
 const WsOrchestrationV2SubscribeThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.subscribeThread, {
   payload: OrchestrationV2RpcSchemas.subscribeThread.input,
@@ -2524,49 +2240,6 @@ const WsSubscribeTerminalMetadataRpc = Rpc.make(WS_METHODS.subscribeTerminalMeta
   stream: true,
 });
 
-export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerConfig, {
-  payload: Schema.Struct({
-    /** Skip keybinding rules and updates for clients without a keybinding UI. */
-    omitKeybindings: Schema.optional(Schema.Boolean),
-    /** Send only keybinding rules that differ from defaults when `keybindingsDefaultsDigest` matches. */
-    keybindingsOverridesOnly: Schema.optional(Schema.Boolean),
-    /** Compiled digest of client default keybindings; mismatches fall back to full keybindings. */
-    keybindingsDefaultsDigest: Schema.optional(TrimmedNonEmptyString),
-    /** Strip default `ServerSettings` fields (`compactSnapshot` / `settingsPatched`) when `settingsDefaultsDigest` matches. */
-    sparseSettings: Schema.optional(Schema.Boolean),
-    /** Compiled digest of client default `ServerSettings`; mismatches fall back to full settings. */
-    settingsDefaultsDigest: Schema.optional(TrimmedNonEmptyString),
-    /** Opt-in protects older clients that reject unknown theme event types. */
-    environmentThemes: Schema.optional(Schema.Boolean),
-    usageLimitSources: Schema.optional(Schema.Boolean),
-    hostPressure: Schema.optional(Schema.Boolean),
-    /** Advertise client handling before the server offers /usage-limits, or older clients send it as a prompt. */
-    usageLimitsCommand: Schema.optional(Schema.Boolean),
-    /** Omit per-cwd provider snapshots; the client fetches its cwd through `server.refreshProviders`. */
-    workspaceSnapshotsOnDemand: Schema.optional(Schema.Boolean),
-    /** With on-demand snapshots, also omit machine slash commands and skills a cwd snapshot replaces. */
-    providerCatalogsOnDemand: Schema.optional(Schema.Boolean),
-    /**
-     * With on-demand catalogs, send a `catalogDigest` in place of the machine slash command names
-     * and skills. The client keeps the lists it holds and loads new ones with a cwd snapshot.
-     */
-    providerCatalogDigests: Schema.optional(Schema.Boolean),
-    /** Send provider changes as `providerStatusDeltas`; older clients reject the event type. */
-    providerStatusDeltas: Schema.optional(Schema.Boolean),
-    /**
-     * Send model option descriptors that repeat once, in `modelCapabilityProfiles`, with the models
-     * pointing at them by `optionProfileId`. A snapshot that uses it arrives as `compactSnapshot`.
-     */
-    modelCapabilityProfiles: Schema.optional(Schema.Boolean),
-    /** Send late open/endpoint discovery as `discoveryUpdated`; older clients reject the event type. */
-    discoveryDeltas: Schema.optional(Schema.Boolean),
-    /** Send checkedAt-only provider and usage-limit polls as `checkStampsUpdated`; older clients reject the event type. */
-    checkStampDeltas: Schema.optional(Schema.Boolean),
-  }),
-  success: ServerConfigStreamEvent,
-  error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),
-  stream: true,
-});
 
 const WsSubscribeServerLifecycleRpc = Rpc.make(WS_METHODS.subscribeServerLifecycle, {
   payload: Schema.Struct({}),
@@ -2741,10 +2414,6 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
-export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
-  "t3/contracts/RpcScopeAuthorization",
-  { error: EnvironmentAuthorizationError },
-) {}
 
 export const WsRpcGroup = RpcGroup.make(
   WsIssuesListRpc,

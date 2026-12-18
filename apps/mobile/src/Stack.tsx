@@ -13,7 +13,23 @@ import {
 } from "@react-navigation/native";
 import { createNativeStackScreen } from "@react-navigation/native-stack";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
-import type { ReactNode } from "react";
+import { createElement, use, useEffect, useState, type ComponentType, type ReactNode } from "react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useSecondaryUiReady } from "./persistence/fast-startup-cache";
+import {
+  ActiveNewTaskContext,
+  ActiveNewTaskEnvironmentContext,
+} from "./state/active-new-task";
+import { NewTaskFlowContext } from "./features/threads/new-task-flow-context";
+import type { NewTaskFlowContextValue } from "./features/threads/new-task-flow-provider";
+
+function lazyScreen<P extends object>(load: () => ComponentType<P>): ComponentType<P> {
+  let Resolved: ComponentType<P> | null = null;
+  return function LazyScreen(props: P) {
+    Resolved ??= load();
+    return createElement(Resolved, props);
+  };
+}
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import { initialWindowMetrics } from "react-native-safe-area-context";
 import { useResolveClassNames } from "uniwind";
@@ -169,6 +185,7 @@ import { immersiveRoute, modalRoute, pageRoute, sheetRoute } from "./features/la
 import { deriveLayout } from "./lib/layout";
 import { useNativeLayoutMetrics } from "./native/native-layout-metrics";
 import { isPresentedRoute } from "./native/workspace-stack-projection";
+import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
 import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
 
 const settingsPage = () => pageRoute({ itemStyle: "standard" });
@@ -252,7 +269,7 @@ const SEARCH_SHEET_ROUTE = sheetRoute({ detent: 0.75, android: "card", itemStyle
 
 const SETTINGS_SCREENS = {
   Settings: createNativeStackScreen({
-    screen: SettingsRouteScreen,
+    screen: lazyScreen(() => SettingsRouteScreen),
     linking: "settings",
     options: {
       ...pageRoute({ itemStyle: "standard", root: true }),
@@ -260,145 +277,145 @@ const SETTINGS_SCREENS = {
     },
   }),
   SettingsEnvironments: createNativeStackScreen({
-    screen: SettingsEnvironmentsRouteScreen,
+    screen: lazyScreen(() => SettingsEnvironmentsRouteScreen),
     linking: "settings/environments",
     options: settingsPage(),
   }),
   SettingsEnvironmentDetail: createNativeStackScreen({
-    screen: SettingsEnvironmentDetailRouteScreen,
+    screen: lazyScreen(() => SettingsEnvironmentDetailRouteScreen),
     linking: "settings/environments/:environmentId",
     options: settingsPage(),
   }),
   // Old links to New threads and Agent behavior open Threads, which absorbed them.
   SettingsEnvironmentNewThreads: createNativeStackScreen({
-    screen: SettingsThreadsRouteScreen,
+    screen: lazyScreen(() => SettingsThreadsRouteScreen),
     linking: "settings/new-threads",
     options: settingsPage(),
   }),
   SettingsEnvironmentSourceControl: createNativeStackScreen({
-    screen: SettingsEnvironmentSourceControlRouteScreen,
+    screen: lazyScreen(() => SettingsEnvironmentSourceControlRouteScreen),
     linking: "settings/source-control",
     options: settingsPage(),
   }),
   SettingsSourceControlProvider: createNativeStackScreen({
-    screen: SettingsSourceControlProviderRouteScreen,
+    screen: lazyScreen(() => SettingsSourceControlProviderRouteScreen),
     options: settingsPage(),
   }),
   SettingsIssueTracker: createNativeStackScreen({
-    screen: SettingsIssueTrackerRouteScreen,
+    screen: lazyScreen(() => SettingsIssueTrackerRouteScreen),
     options: settingsPage(),
   }),
   SettingsEnvironmentAgentBehavior: createNativeStackScreen({
-    screen: SettingsThreadsRouteScreen,
+    screen: lazyScreen(() => SettingsThreadsRouteScreen),
     linking: "settings/agent-behavior",
     options: settingsPage(),
   }),
   SettingsWorktrees: createNativeStackScreen({
-    screen: SettingsWorktreesRouteScreen,
+    screen: lazyScreen(() => SettingsWorktreesRouteScreen),
     linking: "settings/worktrees",
     options: settingsPage(),
   }),
   SettingsLabs: createNativeStackScreen({
-    screen: SettingsLabsRouteScreen,
+    screen: lazyScreen(() => SettingsLabsRouteScreen),
     linking: "settings/labs",
     options: settingsPage(),
   }),
   SettingsProviderAccounts: createNativeStackScreen({
-    screen: SettingsProviderAccountsRouteScreen,
+    screen: lazyScreen(() => SettingsProviderAccountsRouteScreen),
     linking: "settings/provider-accounts",
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({
-    screen: SettingsEnvironmentMaintenanceRouteScreen,
+    screen: lazyScreen(() => SettingsEnvironmentMaintenanceRouteScreen),
     linking: "settings/maintenance",
     options: settingsPage(),
   }),
   SettingsNotifications: createNativeStackScreen({
-    screen: SettingsNotificationsRouteScreen,
+    screen: lazyScreen(() => SettingsNotificationsRouteScreen),
     linking: "settings/notifications",
     options: settingsPage(),
   }),
   SettingsThreads: createNativeStackScreen({
-    screen: SettingsThreadsRouteScreen,
+    screen: lazyScreen(() => SettingsThreadsRouteScreen),
     linking: "settings/thread-preferences",
     options: settingsPage(),
   }),
   SettingsAbout: createNativeStackScreen({
-    screen: SettingsAboutRouteScreen,
+    screen: lazyScreen(() => SettingsAboutRouteScreen),
     linking: "settings/about",
     options: settingsPage(),
   }),
   SettingsEnvironmentNew: createNativeStackScreen({
-    screen: ConnectionsNewRouteScreen,
+    screen: lazyScreen(() => ConnectionsNewRouteScreen),
     linking: "settings/environment-new",
     options: settingsPage(),
   }),
   SettingsArchive: createNativeStackScreen({
-    screen: ArchivedThreadsRouteScreen,
+    screen: lazyScreen(() => ArchivedThreadsRouteScreen),
     linking: "settings/archive",
     options: settingsPage(),
   }),
   SettingsNavigation: createNativeStackScreen({
-    screen: SettingsNavigationRouteScreen,
+    screen: lazyScreen(() => SettingsNavigationRouteScreen),
     linking: "settings/navigation-tabs",
     options: settingsPage(),
   }),
   SettingsThreadRows: createNativeStackScreen({
-    screen: SettingsThreadRowsRouteScreen,
+    screen: lazyScreen(() => SettingsThreadRowsRouteScreen),
     linking: "settings/thread-rows",
     options: settingsPage(),
   }),
   SettingsAppearance: createNativeStackScreen({
-    screen: SettingsAppearanceRouteScreen,
+    screen: lazyScreen(() => SettingsAppearanceRouteScreen),
     linking: "settings/appearance",
     options: settingsPage(),
   }),
   SettingsProjectGrouping: createNativeStackScreen({
-    screen: SettingsProjectGroupingRouteScreen,
+    screen: lazyScreen(() => SettingsProjectGroupingRouteScreen),
     linking: "settings/project-grouping",
     options: settingsPage(),
   }),
   SettingsOrganization: createNativeStackScreen({
-    screen: SettingsProjectGroupingRouteScreen,
+    screen: lazyScreen(() => SettingsProjectGroupingRouteScreen),
     linking: "settings/organization",
     options: settingsPage(),
   }),
   SettingsLanguage: createNativeStackScreen({
-    screen: SettingsLanguageRouteScreen,
+    screen: lazyScreen(() => SettingsLanguageRouteScreen),
     linking: "settings/language",
     options: settingsPage(),
   }),
   SettingsProjectOverview: createNativeStackScreen({
-    screen: SettingsProjectOverviewRouteScreen,
+    screen: lazyScreen(() => SettingsProjectOverviewRouteScreen),
     linking: "settings/project",
     options: settingsPage(),
   }),
   SettingsKeyboard: createNativeStackScreen({
-    screen: SettingsKeyboardRouteScreen,
+    screen: lazyScreen(() => SettingsKeyboardRouteScreen),
     linking: "settings/keyboard",
     options: settingsPage(),
   }),
   SettingsVoice: createNativeStackScreen({
-    screen: SettingsVoiceRouteScreen,
+    screen: lazyScreen(() => SettingsVoiceRouteScreen),
     linking: { path: "settings/voice", alias: ["settings/microphone"] },
     options: settingsPage(),
   }),
   SettingsVoiceAdvanced: createNativeStackScreen({
-    screen: SettingsVoiceAdvancedRouteScreen,
+    screen: lazyScreen(() => SettingsVoiceAdvancedRouteScreen),
     linking: "settings/voice/advanced",
     options: settingsPage(),
   }),
   SettingsVoiceModels: createNativeStackScreen({
-    screen: SettingsVoiceModelsRouteScreen,
+    screen: lazyScreen(() => SettingsVoiceModelsRouteScreen),
     options: SEARCH_SHEET_ROUTE,
   }),
   SettingsFollowUp: createNativeStackScreen({
-    screen: SettingsFollowUpRouteScreen,
+    screen: lazyScreen(() => SettingsFollowUpRouteScreen),
     linking: "settings/follow-ups",
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({
-    screen: SettingsScheduledTasksRouteScreen,
+    screen: lazyScreen(() => SettingsScheduledTasksRouteScreen),
     linking: "settings/scheduled-tasks",
     options: {
       ...settingsPage(),
@@ -406,64 +423,64 @@ const SETTINGS_SCREENS = {
     },
   }),
   SettingsScheduledTaskNew: createNativeStackScreen({
-    screen: SettingsScheduledTaskNewRouteScreen,
+    screen: lazyScreen(() => SettingsScheduledTaskNewRouteScreen),
     linking: "settings/scheduled-tasks/new",
     options: settingsPage(),
   }),
   SettingsScheduledTaskEdit: createNativeStackScreen({
-    screen: SettingsScheduledTaskEditRouteScreen,
+    screen: lazyScreen(() => SettingsScheduledTaskEditRouteScreen),
     options: settingsPage(),
   }),
   SettingsScheduledTaskBranch: createNativeStackScreen({
-    screen: ScheduledTaskBranchPickerRouteScreen,
+    screen: lazyScreen(() => ScheduledTaskBranchPickerRouteScreen),
     options: settingsPage(),
   }),
   SettingsScheduledTaskThread: createNativeStackScreen({
-    screen: ScheduledTaskThreadPickerRouteScreen,
+    screen: lazyScreen(() => ScheduledTaskThreadPickerRouteScreen),
     options: settingsPage(),
   }),
   SettingsScheduledTaskModel: createNativeStackScreen({
-    screen: ScheduledTaskModelPickerRouteScreen,
+    screen: lazyScreen(() => ScheduledTaskModelPickerRouteScreen),
     options: THREAD_SETTINGS_ROUTE,
   }),
   SettingsClientStorage: createNativeStackScreen({
-    screen: SettingsClientStorageRouteScreen,
+    screen: lazyScreen(() => SettingsClientStorageRouteScreen),
     linking: "settings/client-storage",
     options: settingsPage(),
   }),
   SettingsDiagnostics: createNativeStackScreen({
-    screen: SettingsDiagnosticsRouteScreen,
+    screen: lazyScreen(() => SettingsDiagnosticsRouteScreen),
     linking: "settings/diagnostics",
     options: settingsPage(),
   }),
   // These params snapshot the tap time, local filters, and freshly aggregated pools.
   // A linking path would round-trip them as URL query strings and preserve stale values.
   SettingsUsageAccount: createNativeStackScreen({
-    screen: UsageLimitAccountScreen,
+    screen: lazyScreen(() => UsageLimitAccountScreen),
     options: settingsPage(),
   }),
   SettingsOpenSourceLicenses: createNativeStackScreen({
-    screen: SettingsOpenSourceLicensesRouteScreen,
+    screen: lazyScreen(() => SettingsOpenSourceLicensesRouteScreen),
     linking: "settings/open-source-licenses",
     options: settingsPage(),
   }),
   SettingsOpenSourceLicense: createNativeStackScreen({
-    screen: SettingsOpenSourceLicenseRouteScreen,
+    screen: lazyScreen(() => SettingsOpenSourceLicenseRouteScreen),
     linking: "settings/open-source-licenses/:entryKey",
     options: settingsPage(),
   }),
   SettingsUsage: createNativeStackScreen({
-    screen: UsageRouteScreen,
+    screen: lazyScreen(() => UsageRouteScreen),
     linking: "settings/usage",
     options: settingsPage(),
   }),
   SettingsAuth: createNativeStackScreen({
-    screen: AccountRouteScreen,
+    screen: lazyScreen(() => AccountRouteScreen),
     linking: "settings/auth",
     options: { headerShown: false, presentation: "modal" },
   }),
   SettingsWaitlist: createNativeStackScreen({
-    screen: AccountRouteScreen,
+    screen: lazyScreen(() => AccountRouteScreen),
     linking: "settings/waitlist",
     options: { headerShown: false, presentation: "modal" },
   }),
@@ -478,7 +495,7 @@ export function workspaceLocationFromState(state: NavigationState) {
     routes.length > 0 && routes.length !== state.routes.length
       ? ({ ...state, routes, index: routes.length - 1 } as NavigationState)
       : state;
-  const path = getPathFromState(effectiveState, navigationPathConfig);
+  const path = getPathFromState(effectiveState, getNavigationPathConfig());
   const route = effectiveState.routes[effectiveState.index];
   return {
     pathname: path.startsWith("/") ? path : `/${path}`,
@@ -488,8 +505,78 @@ export function workspaceLocationFromState(state: NavigationState) {
 }
 
 export function rootPathnameFromState(state: NavigationState): string {
-  const path = getPathFromState(state, navigationPathConfig);
+  const path = getPathFromState(state, getNavigationPathConfig());
   return path.startsWith("/") ? path : `/${path}`;
+}
+
+interface NewTaskFlowBridgeState {
+  readonly value: NewTaskFlowContextValue | null;
+  readonly activeNewTask: { readonly pendingKey: string | null } | null;
+  readonly activeNewTaskEnvironmentId: EnvironmentId | null;
+}
+
+const EMPTY_NEW_TASK_BRIDGE: NewTaskFlowBridgeState = {
+  value: null,
+  activeNewTask: null,
+  activeNewTaskEnvironmentId: null,
+};
+
+function NewTaskFlowContextExporter(props: {
+  readonly onBridge: (state: NewTaskFlowBridgeState) => void;
+}) {
+  const value = use(NewTaskFlowContext);
+  const activeNewTask = use(ActiveNewTaskContext);
+  const activeNewTaskEnvironmentId = use(ActiveNewTaskEnvironmentContext);
+  useEffect(() => {
+    props.onBridge({ value, activeNewTask, activeNewTaskEnvironmentId });
+  }, [props.onBridge, value, activeNewTask, activeNewTaskEnvironmentId]);
+  return null;
+}
+
+function LazyNewTaskFlowBridge(props: {
+  readonly active: boolean;
+  readonly flowKey: string | undefined;
+  readonly routeDraftId: string | undefined;
+  readonly onBridge: (state: NewTaskFlowBridgeState) => void;
+}) {
+  return (
+    <NewTaskFlowProvider
+      active={props.active}
+      flowKey={props.flowKey}
+      routeDraftId={props.routeDraftId}
+    >
+      <NewTaskFlowContextExporter onBridge={props.onBridge} />
+    </NewTaskFlowProvider>
+  );
+}
+
+function DeferredNewTaskFlowProvider(props: {
+  readonly active: boolean;
+  readonly flowKey: string | undefined;
+  readonly routeDraftId: string | undefined;
+  readonly children: ReactNode;
+}) {
+  const secondaryUiReady = useSecondaryUiReady();
+  const shouldLoad =
+    secondaryUiReady || props.active || props.flowKey !== undefined || props.routeDraftId !== undefined;
+  const [bridge, setBridge] = useState<NewTaskFlowBridgeState>(EMPTY_NEW_TASK_BRIDGE);
+  return (
+    <ActiveNewTaskContext value={bridge.activeNewTask}>
+      <ActiveNewTaskEnvironmentContext value={bridge.activeNewTaskEnvironmentId}>
+        <NewTaskFlowContext.Provider value={bridge.value}>
+          {shouldLoad ? (
+            <LazyNewTaskFlowBridge
+              active={props.active}
+              flowKey={props.flowKey}
+              routeDraftId={props.routeDraftId}
+              onBridge={setBridge}
+            />
+          ) : null}
+          {props.children}
+        </NewTaskFlowContext.Provider>
+      </ActiveNewTaskEnvironmentContext>
+    </ActiveNewTaskContext>
+  );
 }
 
 function RootStackLayout(props: {
@@ -517,7 +604,7 @@ function RootStackLayout(props: {
     : draftParams?.draftId;
 
   return (
-    <NewTaskFlowProvider
+    <DeferredNewTaskFlowProvider
       active={draftRouteOnTop}
       flowKey={draftRoute === undefined ? undefined : newTaskFlowKey(draftRoute)}
       routeDraftId={routeDraftId}
@@ -539,7 +626,7 @@ function RootStackLayout(props: {
           </WorkspaceConnectionStatusProvider>
         </SettingsEnvironmentFilterProvider>
       </HardwareKeyboardCommandProvider>
-    </NewTaskFlowProvider>
+    </DeferredNewTaskFlowProvider>
   );
 }
 
@@ -594,7 +681,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ...(__DEV__
       ? {
           ComponentCatalog: createNativeStackScreen({
-            screen: ComponentCatalogScreen,
+            screen: lazyScreen(() => ComponentCatalogScreen),
             linking: "dev/components",
           }),
         }
@@ -614,7 +701,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       },
     }),
     PullRequest: createNativeStackScreen({
-      screen: PullRequestRouteScreen,
+      screen: lazyScreen(() => PullRequestRouteScreen),
       linking: {
         path: "pull-requests/:environmentId/:projectId/:repository/:number",
         parse: { number: Number },
@@ -622,281 +709,281 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: pageRoute({ duoMinimize: "never" }),
     }),
     PullRequestGuideStop: createNativeStackScreen({
-      screen: PullRequestGuideStopScreen,
+      screen: lazyScreen(() => PullRequestGuideStopScreen),
       options: pageRoute(),
     }),
     PullRequestFile: createNativeStackScreen({
-      screen: PullRequestFileRouteScreen,
+      screen: lazyScreen(() => PullRequestFileRouteScreen),
       options: pageRoute(),
     }),
     PullRequestFiles: createNativeStackScreen({
-      screen: PullRequestFilesSheet,
+      screen: lazyScreen(() => PullRequestFilesSheet),
       options: sheetRoute({ detent: 0.6 }),
     }),
     PullRequestReviewers: createNativeStackScreen({
-      screen: PullRequestReviewersScreen,
+      screen: lazyScreen(() => PullRequestReviewersScreen),
       options: sheetRoute({ detent: 0.75, itemStyle: "editor", duoMinimize: "never" }),
     }),
     PullRequestLabels: createNativeStackScreen({
-      screen: PullRequestLabelsScreen,
+      screen: lazyScreen(() => PullRequestLabelsScreen),
       options: SEARCH_SHEET_ROUTE,
     }),
     PullRequestFilterSearch: createNativeStackScreen({
-      screen: PullRequestFilterSearchScreen,
+      screen: lazyScreen(() => PullRequestFilterSearchScreen),
       options: SEARCH_SHEET_ROUTE,
     }),
     PullRequestDiscussion: createNativeStackScreen({
-      screen: PullRequestDiscussionScreen,
+      screen: lazyScreen(() => PullRequestDiscussionScreen),
       options: pageRoute(),
     }),
     PullRequestInlineComment: createNativeStackScreen({
-      screen: PullRequestInlineCommentScreen,
+      screen: lazyScreen(() => PullRequestInlineCommentScreen),
       options: sheetRoute({ detent: 0.75, android: "fullScreen" }),
     }),
     PullRequestReview: createNativeStackScreen({
-      screen: PullRequestReviewSheet,
+      screen: lazyScreen(() => PullRequestReviewSheet),
       options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
     PullRequestEdit: createNativeStackScreen({
-      screen: PullRequestEditScreen,
+      screen: lazyScreen(() => PullRequestEditScreen),
       options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
     Issue: createNativeStackScreen({
-      screen: IssueRouteScreen,
+      screen: lazyScreen(() => IssueRouteScreen),
       linking: "issues/:environmentId/:projectId/:tracker/:scope/:issueKey",
       options: pageRoute({ duoMinimize: "never" }),
     }),
     IssueEdit: createNativeStackScreen({
-      screen: IssueEditScreen,
+      screen: lazyScreen(() => IssueEditScreen),
       options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
     IssueLabels: createNativeStackScreen({
-      screen: IssueLabelsScreen,
+      screen: lazyScreen(() => IssueLabelsScreen),
       options: SEARCH_SHEET_ROUTE,
     }),
     IssueAssignees: createNativeStackScreen({
-      screen: IssueAssigneesScreen,
+      screen: lazyScreen(() => IssueAssigneesScreen),
       options: SEARCH_SHEET_ROUTE,
     }),
     IssueFilterSearch: createNativeStackScreen({
-      screen: IssueFilterSearchScreen,
+      screen: lazyScreen(() => IssueFilterSearchScreen),
       options: SEARCH_SHEET_ROUTE,
     }),
     Thread: createNativeStackScreen({
-      screen: ThreadRouteScreen,
+      screen: lazyScreen(() => ThreadRouteScreen),
       linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },
       options: pageRoute({ duoMinimize: "onScrollUp" }),
     }),
     NewTaskProject: createNativeStackScreen({
-      screen: NewTaskRouteScreen,
+      screen: lazyScreen(() => NewTaskRouteScreen),
       linking: { path: "new", alias: ["new/project"] },
       options: pageRoute(),
     }),
     NewTaskEnvironment: createNativeStackScreen({
       linking: "new/draft/environment",
-      screen: NewTaskEnvironmentPickerRouteScreen,
+      screen: lazyScreen(() => NewTaskEnvironmentPickerRouteScreen),
       options: pageRoute(),
     }),
     NewTaskBranch: createNativeStackScreen({
       linking: "new/draft/branch",
-      screen: NewTaskBranchPickerRouteScreen,
+      screen: lazyScreen(() => NewTaskBranchPickerRouteScreen),
       options: pageRoute(),
     }),
     NewTaskRepositories: createNativeStackScreen({
       linking: "new/draft/repositories",
-      screen: NewTaskRepositoriesPickerRouteScreen,
+      screen: lazyScreen(() => NewTaskRepositoriesPickerRouteScreen),
       options: pageRoute(),
     }),
     AddProject: createNativeStackScreen({
       linking: "new/add-project",
-      screen: AddProjectSourceRoute,
+      screen: lazyScreen(() => AddProjectSourceRoute),
 
       options: pageRoute(),
     }),
     AddProjectRepository: createNativeStackScreen({
       linking: "new/add-project/repository",
-      screen: AddProjectRepositoryRoute,
+      screen: lazyScreen(() => AddProjectRepositoryRoute),
       options: pageRoute(),
     }),
     AddProjectDestination: createNativeStackScreen({
       linking: "new/add-project/destination",
-      screen: AddProjectDestinationRoute,
+      screen: lazyScreen(() => AddProjectDestinationRoute),
       options: pageRoute(),
     }),
     AddProjectLocal: createNativeStackScreen({
       linking: "new/add-project/local",
-      screen: AddProjectLocalRoute,
+      screen: lazyScreen(() => AddProjectLocalRoute),
       options: pageRoute(),
     }),
     AddProjectNew: createNativeStackScreen({
       linking: "new/add-project/new",
-      screen: AddProjectNewRoute,
+      screen: lazyScreen(() => AddProjectNewRoute),
       options: pageRoute(),
     }),
     NewTaskFiles: createNativeStackScreen({
       linking: "new/draft/files",
-      screen: ThreadFilesTreeScreen,
+      screen: lazyScreen(() => ThreadFilesTreeScreen),
       options: pageRoute({ header: "solid" }),
     }),
     NewTaskFile: createNativeStackScreen({
       linking: `new/draft/files/${FILE_PATH_LINK_PARAM}`,
-      screen: ThreadFileScreen,
+      screen: lazyScreen(() => ThreadFileScreen),
       options: pageRoute({ header: "solid" }),
     }),
     NewTaskAttachment: createNativeStackScreen({
-      screen: AttachmentFileScreen,
+      screen: lazyScreen(() => AttachmentFileScreen),
       linking: "new/draft/attachments/:attachmentId",
       options: pageRoute({ header: "solid" }),
     }),
     NewTaskThreadSettings: createNativeStackScreen({
-      screen: NewTaskThreadSettingsRouteScreen,
+      screen: lazyScreen(() => NewTaskThreadSettingsRouteScreen),
       linking: "new/draft/settings",
       options: THREAD_SETTINGS_ROUTE,
     }),
     ThreadTerminal: createNativeStackScreen({
-      screen: ThreadTerminalRouteScreen,
+      screen: lazyScreen(() => ThreadTerminalRouteScreen),
       linking: `${THREAD_LINKING_PREFIX}/terminal`,
       options: pageRoute({ header: "solid" }),
     }),
     ThreadInspectorFullscreen: createNativeStackScreen({
-      screen: FullscreenThreadRouteScreen,
+      screen: lazyScreen(() => FullscreenThreadRouteScreen),
       options: modalRoute({ header: "glass", itemStyle: "editor", duoMinimize: "onScrollUp" }),
     }),
     ThreadDevicePreview: createNativeStackScreen({
-      screen: DevicePreviewRouteScreen,
+      screen: lazyScreen(() => DevicePreviewRouteScreen),
       linking: `${THREAD_LINKING_PREFIX}/devices`,
       options: immersiveRoute({ hideSystemBars: true }),
     }),
     ThreadBrowserPreview: createNativeStackScreen({
-      screen: BrowserPreviewRouteScreen,
+      screen: lazyScreen(() => BrowserPreviewRouteScreen),
       linking: `${THREAD_LINKING_PREFIX}/browser`,
       options: immersiveRoute({ fullWidth: true }),
     }),
     ThreadLocalPreview: createNativeStackScreen({
-      screen: LocalPreviewRouteScreen,
+      screen: lazyScreen(() => LocalPreviewRouteScreen),
       linking: "environments/:environmentId/local-preview",
       options: immersiveRoute({ fullWidth: true }),
     }),
     ThreadReview: createNativeStackScreen({
-      screen: ReviewSheet,
+      screen: lazyScreen(() => ReviewSheet),
       linking: `${THREAD_LINKING_PREFIX}/review`,
       options: pageRoute(),
     }),
     ThreadReviewComment: createNativeStackScreen({
-      screen: ReviewCommentComposerSheet,
+      screen: lazyScreen(() => ReviewCommentComposerSheet),
       linking: `${THREAD_LINKING_PREFIX}/review-comment`,
       options: sheetRoute({ detent: 0.55, android: "fullScreen" }),
     }),
     ThreadFiles: createNativeStackScreen({
-      screen: ThreadFilesTreeScreen,
+      screen: lazyScreen(() => ThreadFilesTreeScreen),
       linking: `${THREAD_LINKING_PREFIX}/files`,
       options: pageRoute(),
     }),
     ThreadFile: createNativeStackScreen({
-      screen: ThreadFileScreen,
+      screen: lazyScreen(() => ThreadFileScreen),
       linking: `${THREAD_LINKING_PREFIX}/files/${FILE_PATH_LINK_PARAM}`,
       options: pageRoute(),
     }),
     ThreadMcpApp: createNativeStackScreen({
-      screen: McpAppFullscreenScreen,
+      screen: lazyScreen(() => McpAppFullscreenScreen),
       linking: `${THREAD_LINKING_PREFIX}/apps/:itemId`,
       options: { ...modalRoute({ header: "solid" }), gestureEnabled: false },
     }),
     ThreadAttachment: createNativeStackScreen({
-      screen: AttachmentFileScreen,
+      screen: lazyScreen(() => AttachmentFileScreen),
       linking: `${THREAD_LINKING_PREFIX}/attachments/:attachmentId`,
       options: pageRoute({ header: "solid" }),
     }),
     ThreadSettingsSheet: createNativeStackScreen({
-      screen: ExistingThreadSettingsRouteScreen,
+      screen: lazyScreen(() => ExistingThreadSettingsRouteScreen),
       options: THREAD_SETTINGS_ROUTE,
     }),
     ThreadQueue: createNativeStackScreen({
-      screen: ThreadQueueSheet,
+      screen: lazyScreen(() => ThreadQueueSheet),
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
     }),
     WorkflowRun: createNativeStackScreen({
-      screen: WorkflowRunRouteScreen,
+      screen: lazyScreen(() => WorkflowRunRouteScreen),
       linking: { path: "workflows/:environmentId/:runId" },
       options: pageRoute(),
     }),
     WorkflowStep: createNativeStackScreen({
-      screen: WorkflowStepSheet,
+      screen: lazyScreen(() => WorkflowStepSheet),
       options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
     }),
     ThreadBackgroundWork: createNativeStackScreen({
-      screen: ThreadBackgroundWorkSheet,
+      screen: lazyScreen(() => ThreadBackgroundWorkSheet),
       options: sheetRoute({ detent: 0.82, androidMaxDetent: 0.95 }),
     }),
     ThreadAgents: createNativeStackScreen({
-      screen: ThreadAgentsSheet,
+      screen: lazyScreen(() => ThreadAgentsSheet),
       options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
     }),
     LinkedThread: createNativeStackScreen({
-      screen: LinkedThreadSheet,
+      screen: lazyScreen(() => LinkedThreadSheet),
       options: sheetRoute({ detent: 0.9, android: "fullScreen" }),
     }),
     // Maximized from the inspector, like ThreadInspectorFullscreen.
     LinkedThreadFullscreen: createNativeStackScreen({
-      screen: LinkedThreadSheet,
+      screen: lazyScreen(() => LinkedThreadSheet),
       options: modalRoute({ header: "glass", itemStyle: "editor", duoMinimize: "onScrollUp" }),
     }),
     ThreadGuestShare: createNativeStackScreen({
-      screen: ThreadGuestShareSheet,
+      screen: lazyScreen(() => ThreadGuestShareSheet),
       options: sheetRoute({ detent: 0.5 }),
     }),
     ThreadWorkspaceFolder: createNativeStackScreen({
-      screen: ThreadWorkspaceFolderRoute,
+      screen: lazyScreen(() => ThreadWorkspaceFolderRoute),
       options: pageRoute(),
     }),
     ThreadWorkspace: createNativeStackScreen({
-      screen: ThreadWorkspaceSheet,
+      screen: lazyScreen(() => ThreadWorkspaceSheet),
       options: sheetRoute({ detent: 0.62, androidMaxDetent: 0.9 }),
     }),
     ThreadHandoff: createNativeStackScreen({
-      screen: ThreadHandoffSheet,
+      screen: lazyScreen(() => ThreadHandoffSheet),
       options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
     }),
     GitOverview: createNativeStackScreen({
-      screen: GitOverviewSheet,
+      screen: lazyScreen(() => GitOverviewSheet),
       linking: `${THREAD_LINKING_PREFIX}/git`,
       options: sheetRoute({ detent: 0.55 }),
     }),
     ThreadPullRequests: createNativeStackScreen({
-      screen: ThreadPullRequestsSheet,
+      screen: lazyScreen(() => ThreadPullRequestsSheet),
       linking: `${THREAD_LINKING_PREFIX}/pull-requests`,
       options: sheetRoute({ detent: 0.55 }),
     }),
     GitCommit: createNativeStackScreen({
-      screen: GitCommitSheet,
+      screen: lazyScreen(() => GitCommitSheet),
       linking: `${THREAD_LINKING_PREFIX}/git/commit`,
       options: sheetRoute({ detent: 0.8, androidFit: true }),
     }),
     GitBranches: createNativeStackScreen({
-      screen: GitBranchesSheet,
+      screen: lazyScreen(() => GitBranchesSheet),
       linking: `${THREAD_LINKING_PREFIX}/git/branches`,
       options: sheetRoute({ detent: 0.55, androidFit: true }),
     }),
     GitConfirm: createNativeStackScreen({
-      screen: GitConfirmSheet,
+      screen: lazyScreen(() => GitConfirmSheet),
       linking: `${THREAD_LINKING_PREFIX}/git-confirm`,
       options: sheetRoute({ detent: 0.55, maxDetent: 0.7, androidFit: true }),
     }),
     ...SETTINGS_SCREENS,
     SettingsLegal: createNativeStackScreen({
-      screen: SettingsLegalRouteScreen,
+      screen: lazyScreen(() => SettingsLegalRouteScreen),
       linking: "settings/legal",
       options: modalRoute({ header: "solid" }),
     }),
     Welcome: createNativeStackScreen({
-      screen: WelcomeRouteScreen,
+      screen: lazyScreen(() => WelcomeRouteScreen),
       options: {
         ...immersiveRoute({ spansRail: true }),
         animation: "none",
       },
     }),
     ConnectOnboarding: createNativeStackScreen({
-      screen: ConnectOnboardingRouteScreen,
+      screen: lazyScreen(() => ConnectOnboardingRouteScreen),
       linking: "connect-onboarding",
       options: sheetRoute({
         header: "solid",
@@ -905,12 +992,12 @@ const RootStackConfig = createWorkspaceStackNavigator({
       }),
     }),
     Connections: createNativeStackScreen({
-      screen: ConnectionsRouteScreen,
+      screen: lazyScreen(() => ConnectionsRouteScreen),
       linking: "connections",
       options: sheetRoute({ detent: 0.55, maxDetent: 0.7, android: "card" }),
     }),
     ConnectionsNew: createNativeStackScreen({
-      screen: ConnectionsNewRouteScreen,
+      screen: lazyScreen(() => ConnectionsNewRouteScreen),
       linking: "connections/new",
       options: ({ route }) =>
         route.params?.mode === "direct"
@@ -918,7 +1005,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
           : sheetRoute({ detent: 0.55, maxDetent: 0.7 }),
     }),
     NotFound: createNativeStackScreen({
-      screen: NotFoundScreen,
+      screen: lazyScreen(() => NotFoundScreen),
       linking: "*",
     }),
   },
@@ -928,6 +1015,12 @@ function GuardedScreenLayout(props: {
   readonly children: ReactNode;
   readonly route: { readonly name: string; readonly params?: object | undefined };
 }) {
+  const body =
+    props.route.name === "Home" ? (
+      props.children
+    ) : (
+      <CloudAuthProvider>{props.children}</CloudAuthProvider>
+    );
   return (
     <RenderErrorBoundary
       resetKeys={[props.route.params]}
@@ -935,8 +1028,12 @@ function GuardedScreenLayout(props: {
         <ScreenRenderFallback {...fallback} routeName={props.route.name} />
       )}
     >
-      {props.children}
-      {FULL_SCREEN_MODAL_ROUTES.has(props.route.name) ? <AccountSheetHost /> : null}
+      {body}
+      {FULL_SCREEN_MODAL_ROUTES.has(props.route.name) ? (
+        <CloudAuthProvider>
+          <AccountSheetHost />
+        </CloudAuthProvider>
+      ) : null}
     </RenderErrorBoundary>
   );
 }
@@ -1016,9 +1113,14 @@ export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navig
 
 type RootStackType = typeof RootStack;
 
-const navigationPathConfig = {
-  screens: createPathConfigForStaticNavigation(RootStack) ?? {},
-};
+let cachedNavigationPathConfig: {
+  readonly screens: NonNullable<ReturnType<typeof createPathConfigForStaticNavigation>>;
+} | null = null;
+function getNavigationPathConfig() {
+  return (cachedNavigationPathConfig ??= {
+    screens: createPathConfigForStaticNavigation(RootStack) ?? {},
+  });
+}
 
 declare module "@react-navigation/native" {
   interface RootNavigator extends RootStackType {}

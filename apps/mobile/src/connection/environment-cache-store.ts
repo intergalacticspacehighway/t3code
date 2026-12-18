@@ -8,19 +8,34 @@ import {
   makeThreadCacheWriteOrder,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
-import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
+import {
+  decodeStoredShellSnapshot,
+  deferPullRequests,
+  detachPullRequests,
+} from "@t3tools/client-runtime/state/shell";
 import {
   type EnvironmentId,
   ServerConfig,
   ServerProviders,
   VcsListRefsResult,
 } from "@t3tools/contracts";
+import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as MobileDatabase from "../persistence/mobile-database";
+import {
+  onSecondaryUiReady,
+  takeFastCachedServerConfigRaw,
+  takeFastCachedShellRaw,
+} from "../persistence/fast-startup-cache";
+import {
+  takeFastOpeningThreadSnapshot,
+  tryFastDecodeStoredThreadSnapshot,
+} from "../persistence/fast-thread-cache";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
 import {
   attachProjectFaviconDatabase,
@@ -28,6 +43,191 @@ import {
 } from "../lib/projectFaviconDatabaseCache";
 
 const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
+
+// Keep initial cache persistence off the cold-launch critical path until Home rows have rendered.
+const waitForLaunchSettled = Effect.callback<void>((resume) => {
+  const g = globalThis as {
+    __T3_LAUNCH_DEFERRAL_ARMED__?: boolean;
+    __T3_HOME_ROWS_SETTLED__?: boolean;
+    __T3_ON_HOME_ROWS_SETTLED__?: Array<() => void>;
+  };
+  if (!g.__T3_LAUNCH_DEFERRAL_ARMED__ || g.__T3_HOME_ROWS_SETTLED__) {
+    resume(Effect.void);
+    return;
+  }
+  const cb = () => resume(Effect.void);
+  const listeners = (g.__T3_ON_HOME_ROWS_SETTLED__ ??= []);
+  listeners.push(cb);
+  return Effect.sync(() => {
+    const idx = listeners.indexOf(cb);
+    if (idx >= 0) listeners.splice(idx, 1);
+  });
+}).pipe(Effect.timeoutOption("3 seconds"), Effect.asVoid);
+
+const decodeServerSettings = Schema.decodeUnknownSync(ServerSettingsFullWire);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const THREAD_REQUIRED_DATE_KEYS = ["createdAt", "updatedAt"] as const;
+const THREAD_OPTIONAL_DATE_KEYS = [
+  "latestRunRequestedAt",
+  "latestRunStartedAt",
+  "latestRunCompletedAt",
+  "activityRunStartedAt",
+  "latestUserMessageAt",
+  "latestUserAuthoredMessageAt",
+  "archivedAt",
+  "settledAt",
+  "unsettledAt",
+  "snoozedUntil",
+  "snoozedAt",
+  "pinnedAt",
+  "autoSettleDisabledAt",
+  "activeOrderAt",
+  "lastVisitedAt",
+  "deletedAt",
+] as const;
+
+function reviveUtc(value: unknown): DateTime.Utc | null {
+  if (typeof value !== "string") return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : DateTime.makeUnsafe(ms);
+}
+
+function reviveThreadRow(row: unknown): boolean {
+  if (!isRecord(row) || typeof row.id !== "string" || typeof row.projectId !== "string") {
+    return false;
+  }
+  for (const key of THREAD_REQUIRED_DATE_KEYS) {
+    const dt = reviveUtc(row[key]);
+    if (dt === null) return false;
+    row[key] = dt;
+  }
+  for (const key of THREAD_OPTIONAL_DATE_KEYS) {
+    const value = row[key];
+    if (value === undefined || value === null) continue;
+    const dt = reviveUtc(value);
+    if (dt === null) return false;
+    row[key] = dt;
+  }
+  if (isRecord(row.pendingRuntimeRequest)) {
+    const dt = reviveUtc(row.pendingRuntimeRequest.createdAt);
+    if (dt === null) return false;
+    row.pendingRuntimeRequest.createdAt = dt;
+  } else if (row.pendingRuntimeRequest !== null) {
+    return false;
+  }
+  if (isRecord(row.latestVisibleMessage)) {
+    const dt = reviveUtc(row.latestVisibleMessage.updatedAt);
+    if (dt === null) return false;
+    row.latestVisibleMessage.updatedAt = dt;
+  } else if (row.latestVisibleMessage !== null) {
+    return false;
+  }
+  if (isRecord(row.titleRegeneration)) {
+    const dt = reviveUtc(row.titleRegeneration.startedAt);
+    if (dt === null) return false;
+    row.titleRegeneration.startedAt = dt;
+  }
+  if (isRecord(row.lastTitleRegeneration)) {
+    const dt = reviveUtc(row.lastTitleRegeneration.completedAt);
+    if (dt === null) return false;
+    row.lastTitleRegeneration.completedAt = dt;
+  }
+  if (row.pendingBackgroundTasks === undefined) row.pendingBackgroundTasks = [];
+  if (row.providerInstanceHistory === undefined) row.providerInstanceHistory = [];
+  return true;
+}
+
+/**
+ * Fast-path decoder for locally written shell snapshots: revives ISO timestamps into
+ * `DateTime.Utc` directly without running Effect Schema AST validation on every field of every
+ * cached thread on Hermes. Falls back to full Schema decoding on any unexpected shape.
+ */
+function tryFastDecodeStoredShell(
+  raw: string,
+  expectedEnvironmentId: EnvironmentId,
+): Option.Option<Persistence.CachedShellSnapshot> | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || parsed.schemaVersion !== ORCHESTRATION_CACHE_SCHEMA_VERSION) {
+      return null;
+    }
+    if (typeof parsed.environmentId !== "string") return null;
+    if (parsed.environmentId !== expectedEnvironmentId) return Option.none();
+    const snapshot = parsed.snapshot;
+    if (
+      !isRecord(snapshot) ||
+      typeof snapshot.schemaVersion !== "number" ||
+      typeof snapshot.snapshotSequence !== "number" ||
+      !Array.isArray(snapshot.projects) ||
+      !Array.isArray(snapshot.threads) ||
+      !Array.isArray(snapshot.archivedThreads)
+    ) {
+      return null;
+    }
+    const origin = parsed.origin;
+    if (origin !== undefined) {
+      if (
+        !isRecord(origin) ||
+        typeof origin.serverVersion !== "string" ||
+        (origin.databaseMigration !== null && typeof origin.databaseMigration !== "number") ||
+        typeof origin.omitIdleSubagents !== "boolean" ||
+        typeof origin.omitOlderSettled !== "boolean" ||
+        typeof origin.snapshotAt !== "number"
+      ) {
+        return null;
+      }
+    }
+    const rawLinks = detachPullRequests(snapshot);
+    for (const row of snapshot.threads) {
+      if (!reviveThreadRow(row)) return null;
+    }
+    for (const row of snapshot.archivedThreads) {
+      if (!reviveThreadRow(row)) return null;
+    }
+    const base = (origin === undefined
+      ? snapshot
+      : { ...snapshot, origin }) as unknown as Persistence.CachedShellSnapshot;
+    const result = deferPullRequests(base, rawLinks);
+    return Option.some(result);
+  } catch {
+    return null;
+  }
+}
+
+function tryFastDecodeStoredServerConfig(
+  raw: string,
+  expectedEnvironmentId: EnvironmentId,
+): Option.Option<ServerConfig> | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || parsed.schemaVersion !== SERVER_CONFIG_CACHE_SCHEMA_VERSION) {
+      return null;
+    }
+    if (typeof parsed.environmentId !== "string") return null;
+    if (parsed.environmentId !== expectedEnvironmentId) return Option.none();
+    const config = parsed.config;
+    if (
+      !isRecord(config) ||
+      !isRecord(config.environment) ||
+      config.environment.environmentId !== expectedEnvironmentId ||
+      typeof config.cwd !== "string" ||
+      !Array.isArray(config.providers) ||
+      !Array.isArray(config.keybindings) ||
+      !Array.isArray(config.issues) ||
+      !Array.isArray(config.availableEditors) ||
+      !isRecord(config.settings)
+    ) {
+      return null;
+    }
+    config.settings = decodeServerSettings(config.settings);
+    return Option.some(config as unknown as ServerConfig);
+  } catch {
+    return null;
+  }
+}
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
@@ -139,44 +339,66 @@ function loadDecodedCache<A, B, E>(input: {
 export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   const database = yield* MobileDatabase.MobileDatabase;
   attachProjectFaviconDatabase(database);
-  const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
-    yieldToHost: yieldToScrollIdle,
+  onSecondaryUiReady(() => {
+    void projectFaviconDatabaseCache.hydrate();
   });
-  const encodeStoredServerConfig = makeStoredServerConfigEncoder();
-  const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
-    format: "compact",
-    yieldToHost: yieldToScrollIdle,
-  });
+  let encodeStoredShellSnapshot: ReturnType<typeof makeStoredShellSnapshotEncoder> | null = null;
+  const getEncodeStoredShellSnapshot = () =>
+    (encodeStoredShellSnapshot ??= makeStoredShellSnapshotEncoder({
+      yieldToHost: yieldToScrollIdle,
+    }));
+  let encodeStoredServerConfig: ReturnType<typeof makeStoredServerConfigEncoder> | null = null;
+  const getEncodeStoredServerConfig = () =>
+    (encodeStoredServerConfig ??= makeStoredServerConfigEncoder());
+  let encodeStoredThreadSnapshot: ReturnType<typeof makeStoredThreadSnapshotEncoder> | null = null;
+  const getEncodeStoredThreadSnapshot = () =>
+    (encodeStoredThreadSnapshot ??= makeStoredThreadSnapshotEncoder({
+      format: "compact",
+      yieldToHost: yieldToScrollIdle,
+    }));
   const threadWriteOrder = makeThreadCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
-      loadDecodedCache({
-        database,
-        environmentId,
-        kind: "shell",
-        cacheKey: "snapshot",
-        operation: "load-shell",
-        decode: decodeStoredShellSnapshot,
-        select: (stored) =>
-          stored.environmentId === environmentId
-            ? Option.some(
-                stored.origin === undefined
-                  ? stored.snapshot
-                  : { ...stored.snapshot, origin: stored.origin },
-              )
-            : Option.none(),
-      }).pipe(
-        Effect.zipWith(
-          Effect.promise(() => projectFaviconDatabaseCache.hydrate()),
-          (snapshot) => snapshot,
-          { concurrent: true },
+      Effect.sync(() => takeFastCachedShellRaw(environmentId)).pipe(
+        Effect.flatMap((prefetchedRaw) =>
+          prefetchedRaw !== null
+            ? Effect.succeed(Option.some(prefetchedRaw))
+            : database
+                .loadCache(environmentId, "shell", "snapshot")
+                .pipe(Effect.mapError(mapDatabaseError("load-shell"))),
+        ),
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeed(Option.none<Persistence.CachedShellSnapshot>()),
+            onSome: (raw) => {
+              const fast = tryFastDecodeStoredShell(raw, environmentId);
+              if (fast !== null) return Effect.succeed(fast);
+              return decodeStoredShellSnapshot(raw).pipe(
+                Effect.map((stored) =>
+                  stored.environmentId === environmentId
+                    ? Option.some(
+                        stored.origin === undefined
+                          ? stored.snapshot
+                          : { ...stored.snapshot, origin: stored.origin },
+                      )
+                    : Option.none(),
+                ),
+                Effect.catch(() =>
+                  database
+                    .removeCache(environmentId, "shell", "snapshot")
+                    .pipe(Effect.ignore, Effect.as(Option.none<Persistence.CachedShellSnapshot>())),
+                ),
+              );
+            },
+          }),
         ),
       ),
     ),
     saveShell: Effect.fn("MobileEnvironmentCache.saveShell")(
       function* (environmentId, snapshot, origin) {
+        yield* waitForLaunchSettled;
         yield* waitUntilScrollIdle;
-        const payload = yield* encodeStoredShellSnapshot({
+        const payload = yield* getEncodeStoredShellSnapshot()({
           schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
           environmentId,
           snapshot,
@@ -195,18 +417,59 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
       },
     ),
     loadThread: Effect.fn("MobileEnvironmentCache.loadThread")((environmentId, threadId) =>
-      loadDecodedCache({
-        database,
-        environmentId,
-        kind: "thread",
-        cacheKey: threadId,
-        operation: "load-thread",
-        decode: decodeStoredThreadSnapshot,
-        select: (stored) =>
-          stored.environmentId === environmentId && stored.threadId === threadId
-            ? Option.some(stored.snapshot)
-            : Option.none(),
-      }),
+      Effect.sync(() => {
+        const seeded = takeFastOpeningThreadSnapshot(environmentId, threadId);
+        if (seeded !== null) {
+          return { seeded, syncHit: null as Option.Option<string> | null };
+        }
+        const syncHit = database.loadCacheSync?.(environmentId, "thread", threadId) ?? null;
+        return { seeded: null, syncHit };
+      }).pipe(
+        Effect.flatMap(({ seeded, syncHit }) =>
+          seeded !== null
+            ? Effect.succeed(Option.some<Persistence.CachedThreadSnapshot>(seeded))
+            : (syncHit !== null
+                ? Effect.succeed(syncHit)
+                : database
+                    .loadCache(environmentId, "thread", threadId)
+                    .pipe(Effect.mapError(mapDatabaseError("load-thread")))
+              ).pipe(
+                Effect.flatMap(
+                  Option.match({
+                    onNone: () => Effect.succeed(Option.none<Persistence.CachedThreadSnapshot>()),
+                    onSome: (raw) => {
+                      const fast = tryFastDecodeStoredThreadSnapshot(raw, environmentId, threadId);
+                      if (fast !== null) {
+                        return Effect.succeed(Option.some(fast));
+                      }
+                      return decodeStoredThreadSnapshot(raw).pipe(
+                        Effect.map((stored) =>
+                          stored.environmentId === environmentId && stored.threadId === threadId
+                            ? Option.some(stored.snapshot)
+                            : Option.none(),
+                        ),
+                        Effect.catch((cause) =>
+                          Effect.logWarning("Discarding corrupt mobile client cache record.", {
+                            environmentId,
+                            kind: "thread",
+                            cacheKey: threadId,
+                            cause: String(cause),
+                          }).pipe(
+                            Effect.andThen(
+                              database
+                                .removeCache(environmentId, "thread", threadId)
+                                .pipe(Effect.ignore),
+                            ),
+                            Effect.as(Option.none<Persistence.CachedThreadSnapshot>()),
+                          ),
+                        ),
+                      );
+                    },
+                  }),
+                ),
+              ),
+        ),
+      ),
     ),
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
@@ -214,7 +477,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         Effect.gen(function* () {
           yield* waitUntilScrollIdle;
           if (!isLatest()) return;
-          const payload = yield* encodeStoredThreadSnapshot({
+          const payload = yield* getEncodeStoredThreadSnapshot()({
             environmentId,
             threadId,
             snapshot,
@@ -244,21 +507,42 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         .pipe(Effect.mapError(mapDatabaseError("remove-thread")));
     }),
     loadServerConfig: Effect.fn("MobileEnvironmentCache.loadServerConfig")((environmentId) =>
-      loadDecodedCache({
-        database,
-        environmentId,
-        kind: "server-config",
-        cacheKey: "config",
-        operation: "load-server-config",
-        decode: decodeStoredServerConfig,
-        select: (stored) =>
-          stored.environmentId === environmentId ? Option.some(stored.config) : Option.none(),
-      }),
+      Effect.sync(() => takeFastCachedServerConfigRaw(environmentId)).pipe(
+        Effect.flatMap((prefetchedRaw) =>
+          prefetchedRaw !== null
+            ? Effect.succeed(Option.some(prefetchedRaw))
+            : database
+                .loadCache(environmentId, "server-config", "config")
+                .pipe(Effect.mapError(mapDatabaseError("load-server-config"))),
+        ),
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeed(Option.none<ServerConfig>()),
+            onSome: (raw) => {
+              const fast = tryFastDecodeStoredServerConfig(raw, environmentId);
+              if (fast !== null) return Effect.succeed(fast);
+              return decodeStoredServerConfig(raw).pipe(
+                Effect.map((stored) =>
+                  stored.environmentId === environmentId
+                    ? Option.some(stored.config)
+                    : Option.none(),
+                ),
+                Effect.catch(() =>
+                  database
+                    .removeCache(environmentId, "server-config", "config")
+                    .pipe(Effect.ignore, Effect.as(Option.none<ServerConfig>())),
+                ),
+              );
+            },
+          }),
+        ),
+      ),
     ),
     saveServerConfig: Effect.fn("MobileEnvironmentCache.saveServerConfig")(
       function* (environmentId, config) {
+        yield* waitForLaunchSettled;
         yield* waitUntilScrollIdle;
-        const payload = yield* encodeStoredServerConfig({
+        const payload = yield* getEncodeStoredServerConfig()({
           schemaVersion: SERVER_CONFIG_CACHE_SCHEMA_VERSION,
           environmentId,
           config,

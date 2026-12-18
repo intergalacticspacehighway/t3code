@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useState, type ReactNode } from "react";
+import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Platform, Pressable, View } from "react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
@@ -11,6 +11,7 @@ import { cn } from "../../lib/cn";
 import { useDeadlinePassed } from "../../lib/clock";
 import { syncingThreadsEnvironmentIdsAtom } from "../../state/threads";
 import { useWorkspaceState } from "../../state/workspace";
+import { useLiveRuntimeStarted } from "../../persistence/fast-startup-cache";
 import {
   workspaceConnectionStatusPresentation,
   type WorkspaceConnectionStatusPresentation,
@@ -32,7 +33,9 @@ const ConnectionStatusContext = createContext<ConnectionStatus | null>(null);
  * themselves, because a hidden Android tab drops its subscriptions and showed a stale status for
  * a moment when it came back, while context still reaches it.
  */
-export function WorkspaceConnectionStatusProvider(props: { readonly children: ReactNode }) {
+function WorkspaceConnectionStatusLiveBridge(props: {
+  readonly onStatus: (status: ConnectionStatus | null) => void;
+}) {
   const { state } = useWorkspaceState();
   const m = useMessages();
   // The syncing set is already delayed, so it shows without the delay below.
@@ -59,7 +62,29 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
         : since === null || !fadeStarted
           ? null
           : { ...presentation, fadeIn: !fadeEnded };
-  return <ConnectionStatusContext value={status}>{props.children}</ConnectionStatusContext>;
+  const { onStatus } = props;
+  const statusKey = status
+    ? `${status.label}:${status.syncing}:${status.fadeIn}`
+    : "null";
+  const lastStatusKeyRef = useRef<string>("null");
+  useEffect(() => {
+    if (lastStatusKeyRef.current !== statusKey) {
+      lastStatusKeyRef.current = statusKey;
+      onStatus(status);
+    }
+  }, [onStatus, status, statusKey]);
+  return null;
+}
+
+export function WorkspaceConnectionStatusProvider(props: { readonly children: ReactNode }) {
+  const liveStarted = useLiveRuntimeStarted();
+  const [status, setStatus] = useState<ConnectionStatus | null>(null);
+  return (
+    <ConnectionStatusContext value={status}>
+      {liveStarted ? <WorkspaceConnectionStatusLiveBridge onStatus={setStatus} /> : null}
+      {props.children}
+    </ConnectionStatusContext>
+  );
 }
 
 /** Native-driver animation blanks views re-hosted in RNSScreenStackHeaderSubview; use the JS style path. */

@@ -1,7 +1,10 @@
 import { createContext, startTransition, use, useMemo, type ReactNode } from "react";
 import { AppState, Appearance, Platform, useColorScheme } from "react-native";
 
-import { manufacturer } from "expo-device";
+const manufacturer =
+  Platform.OS === "android"
+    ? ((Platform.constants as { Manufacturer?: string } | undefined)?.Manufacturer ?? null)
+    : null;
 import {
   resolveAndroidNavigationStyle,
   type AndroidNavigationStyle,
@@ -27,8 +30,8 @@ import {
   type MobileMonoFontId,
 } from "../../../lib/fontFamilies";
 import { appAtomRegistry } from "../../../state/atom-registry";
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
-import { useAtomCommand } from "../../../state/use-atom-command";
+import { mobilePreferencesAtom, saveMobilePreferencesPatch } from "../../../state/preferences";
+import { useSecondaryUiReady } from "../../../persistence/fast-startup-cache";
 import type { Preferences } from "../../../persistence/mobile-preferences";
 import {
   isSystemColorsAvailable,
@@ -194,20 +197,21 @@ function currentRuntimeState() {
  * system palette listeners. Holding them here instead of `keepAlive` lets the
  * fast-refresh disposer release the replaced module's AppState listeners.
  */
+const NULL_SYSTEM_COLOR_PALETTES_ATOM = Atom.make<MaterialYouPalettes | null>(null);
+
 export function installAppearanceRuntime(): () => void {
   const unsubscribeRuntime = appAtomRegistry.subscribe(themeRuntimeStateAtom, applyThemeRuntime, {
     immediate: true,
   });
-  const releasePalettes = appAtomRegistry.mount(systemColorPalettesAtom);
   return () => {
     unsubscribeRuntime();
-    releasePalettes();
   };
 }
 
 export function AppearancePreferencesProvider(props: { readonly children: ReactNode }) {
+  const secondaryUiReady = useSecondaryUiReady();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
-  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const savePreferences = saveMobilePreferencesPatch;
   const systemColorScheme = useColorScheme() === "dark" ? "dark" : "light";
   const storedPreferences = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value
@@ -230,7 +234,12 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   );
   const themeId = themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
-  const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
+  const needsSystemPalettes =
+    isSystemColorsAvailable &&
+    (secondaryUiReady || themeIds.light === "material-you" || themeIds.dark === "material-you");
+  const systemColorPalettes = useAtomValue(
+    needsSystemPalettes ? systemColorPalettesAtom : NULL_SYSTEM_COLOR_PALETTES_ATOM,
+  );
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
     themeIds,
     systemColorPalettes,

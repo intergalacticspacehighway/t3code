@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from "react";
-
 /**
  * Whether the launch splash still waits for Home's list. A list holds the splash while it
  * has cached rows to lay out, so the first frame after the splash shows them.
@@ -55,10 +53,7 @@ const homeRows = createLaunchSplashHomeRows();
 export const holdLaunchSplashForHomeRows = homeRows.hold;
 export const settleLaunchSplashHomeRows = homeRows.settle;
 export const launchSplashHomeRowsPending = homeRows.pending;
-
-export function useLaunchSplashHomeRowsPending(): boolean {
-  return useSyncExternalStore(homeRows.subscribe, homeRows.pending);
-}
+export const subscribeLaunchSplashHomeRows = homeRows.subscribe;
 
 /**
  * Whether the native splash can hide: after the cached shells are read and Home's list has

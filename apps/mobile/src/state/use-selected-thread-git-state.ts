@@ -13,19 +13,19 @@ import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 
 /** Git state for the selected thread's own folder, or for `repository` when given. */
-export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
+export function useSelectedThreadGitState(repository?: GitRepositoryTarget, enabled = true) {
   const messages = useMessages();
   const { selectedThread } = useThreadSelection();
   const threadWorktree = useSelectedThreadWorktree();
   const selectedThreadCwd = repository?.cwd ?? threadWorktree.selectedThreadCwd;
 
   const selectedThreadGitTarget = {
-    environmentId: selectedThread?.environmentId ?? null,
-    cwd: selectedThreadCwd,
+    environmentId: enabled ? (selectedThread?.environmentId ?? null) : null,
+    cwd: enabled ? selectedThreadCwd : null,
   };
   const gitActionState = useVcsActionState(selectedThreadGitTarget);
   const sourceControlDiscovery = useEnvironmentQuery(
-    selectedThread === null
+    !enabled || selectedThread === null
       ? null
       : sourceControlEnvironment.discovery({
           environmentId: selectedThread.environmentId,
@@ -34,8 +34,8 @@ export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
   );
 
   const selectedThreadBranchTarget = {
-    environmentId: selectedThread?.environmentId ?? null,
-    cwd: selectedThreadCwd,
+    environmentId: enabled ? (selectedThread?.environmentId ?? null) : null,
+    cwd: enabled ? selectedThreadCwd : null,
     query: null,
   };
   const selectedThreadBranchState = useBranches(selectedThreadBranchTarget);

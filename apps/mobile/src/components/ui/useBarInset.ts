@@ -32,28 +32,36 @@ export function useBarInset(): number {
  * How far the bar covers the top of the body below it: the bar inset where the body runs under
  * the iOS bar, 0 on Android, where the bar sits above the body in flow.
  */
-export function useBarOverlap(): number {
-  const barInset = useBarInset();
-  return Platform.OS === "android" ? 0 : barInset;
-}
+export const useBarOverlap: () => number =
+  Platform.OS === "android"
+    ? () => 0
+    : function useBarOverlapIOS(): number {
+        return useBarInset();
+      };
 
 /**
  * The content's top safe area under the AppBar: the height of the iOS bar its column lays content
  * under, glass or solid, and zero on Android, where the bar sits in flow. For manual scroll
  * content insets.
  */
-export function useContentTopInset(): number {
-  const insets = useSafeAreaInsets();
-  const columnMetrics = useNativeColumnLayoutMetrics();
-  return Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? insets.top) : 0;
-}
+export const useContentTopInset: () => number =
+  Platform.OS === "android"
+    ? () => 0
+    : function useContentTopInsetIOS(): number {
+        const insets = useSafeAreaInsets();
+        const columnMetrics = useNativeColumnLayoutMetrics();
+        return columnMetrics?.safeArea.top ?? insets.top;
+      };
 
 /** The content's bottom safe area on iOS, which a list with manual insets must add itself. */
-export function useContentBottomInset(): number {
-  const insets = useSafeAreaInsets();
-  const columnMetrics = useNativeColumnLayoutMetrics();
-  return Platform.OS === "ios" ? (columnMetrics?.safeArea.bottom ?? insets.bottom) : 0;
-}
+export const useContentBottomInset: () => number =
+  Platform.OS === "android"
+    ? () => 0
+    : function useContentBottomInsetIOS(): number {
+        const insets = useSafeAreaInsets();
+        const columnMetrics = useNativeColumnLayoutMetrics();
+        return columnMetrics?.safeArea.bottom ?? insets.bottom;
+      };
 
 /** How much of the screen's bottom edge an AppBar `search` covers: iOS's bottom search toolbar. */
 export function useSearchToolbarInset(search: AppBarSearch | undefined): number {

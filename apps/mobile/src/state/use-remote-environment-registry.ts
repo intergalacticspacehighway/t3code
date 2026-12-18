@@ -15,6 +15,10 @@ import { useRetryEnvironment } from "../features/connection/useRetryEnvironment"
 import { environmentPresentations } from "./presentation";
 import { useWorkspaceConnectionState, useWorkspaceEnvironments } from "./workspace";
 import type { SavedRemoteConnection } from "../lib/connection";
+import {
+  getFastStartupCache,
+  useSecondaryUiReady,
+} from "../persistence/fast-startup-cache";
 import { appAtomRegistry } from "./atom-registry";
 import type { ConnectedEnvironmentSummary, EnvironmentRuntimeState } from "./remote-runtime-types";
 import { environmentSession } from "./session";
@@ -111,8 +115,12 @@ export const savedEnvironmentLabelsAtom = createSavedEnvironmentLabelsAtom(
   environmentCatalog.catalogValueAtom,
 );
 
+const EMPTY_LABELS_ATOM = Atom.make<ReadonlyMap<EnvironmentId, string>>(new Map());
+
 export function useSavedEnvironmentLabels(): ReadonlyMap<EnvironmentId, string> {
-  return useAtomValue(savedEnvironmentLabelsAtom);
+  const secondaryUiReady = useSecondaryUiReady();
+  const liveLabels = useAtomValue(secondaryUiReady ? savedEnvironmentLabelsAtom : EMPTY_LABELS_ATOM);
+  return secondaryUiReady ? liveLabels : getFastStartupCache().environmentLabelsById;
 }
 
 export const savedConnectionsByIdAtom = Atom.make((get) => {

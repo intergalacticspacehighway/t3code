@@ -13,6 +13,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useEffect, useMemo, useState } from "react";
 
+import { useSecondaryUiReady } from "../persistence/fast-startup-cache";
 import { appAtomRegistry } from "./atom-registry";
 import { olderSettledThreads, threadFamilies } from "./threads";
 
@@ -24,6 +25,8 @@ const NO_OLDER_SETTLED: Atom.Atom<OlderSettled | null> = Atom.make(null);
  * list, how many threads it holds in all, and the pages read below each environment's cut, whose
  * rows merge into the thread list. `useOlderSettledShelfGrowth` reads the next pages.
  */
+const EMPTY_SHELF_MAP_ATOM = Atom.make<ReadonlyMap<EnvironmentId, { readonly older: OlderSettled | null; readonly pages: number }>>(new Map());
+
 export function useOlderSettledShelf(input: {
   readonly scopes: ReadonlyArray<OlderSettledScope>;
   /** A collapsed shelf mounts no pages, so a reconnect reads none; expanding restores them. */
@@ -31,6 +34,7 @@ export function useOlderSettledShelf(input: {
   /** Rows the shelf shows; pages are read until it lists that many. */
   readonly visibleCount: number;
 }) {
+  const secondaryUiReady = useSecondaryUiReady();
   const scopes = useMemo(() => sortOlderSettledScopes(input.scopes), [input.scopes]);
   const scopeKey = JSON.stringify(scopes);
   const [requested, setRequested] = useState({ scopeKey, pages: NO_PAGES });
@@ -40,7 +44,9 @@ export function useOlderSettledShelf(input: {
     pages: pages.get(scope.environmentId) ?? 0,
   }));
   const shelfKey = JSON.stringify(shelfScopes);
-  const shelf = useAtomValue(olderSettledThreads.shelfAtom(shelfScopes));
+  const shelf = useAtomValue(
+    secondaryUiReady ? olderSettledThreads.shelfAtom(shelfScopes) : EMPTY_SHELF_MAP_ATOM,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts older settled thread pages into the shared thread registry while the shelf shows them
   useEffect(() => {
     const releases = (JSON.parse(shelfKey) as typeof shelfScopes).flatMap(({ scope, pages }) =>

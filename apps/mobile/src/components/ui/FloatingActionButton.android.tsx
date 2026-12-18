@@ -1,14 +1,5 @@
 import type { FloatingActionButtonProps } from "./FloatingActionButton.types";
-import { NativeThemeHost } from "./NativeThemeHost.android";
-import {
-  Box,
-  ExtendedFloatingActionButton,
-  FloatingActionButton as ComposeFloatingActionButton,
-  LargeFloatingActionButton,
-  Text,
-} from "@expo/ui/jetpack-compose";
-import { defaultMinSize, height, size, width } from "@expo/ui/jetpack-compose/modifiers";
-import { View } from "react-native";
+import { Pressable, Text } from "react-native";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
@@ -23,62 +14,40 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
   const containerColor = colors[primary ? "--color-primary" : "--color-secondary"];
   const contentColor =
     colors[primary ? "--color-primary-foreground" : "--color-secondary-foreground"];
-  const Component =
-    props.variant === "extended"
-      ? ExtendedFloatingActionButton
-      : props.variant === "large"
-        ? LargeFloatingActionButton
-        : ComposeFloatingActionButton;
   const iconSize = props.variant === "large" ? Math.round(36 * scale) : standardIconSize;
+  const extended = props.variant === "extended" && props.expanded !== false;
   return (
-    <View
+    <Pressable
       accessible
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      accessibilityActions={[{ name: "activate" }]}
-      onAccessibilityAction={props.onPress}
+      android_ripple={{ foreground: true }}
+      onPress={props.onPress}
       className={props.className}
-      style={props.style}
+      style={[
+        {
+          height: buttonSize,
+          minWidth: buttonSize,
+          width: extended ? undefined : buttonSize,
+          paddingHorizontal: extended ? 16 : 0,
+          borderRadius: props.variant === "large" ? 28 : 16,
+          backgroundColor: containerColor,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: extended ? 10 : 0,
+          elevation: 6,
+          overflow: "hidden",
+        },
+        props.style,
+      ]}
     >
-      <View importantForAccessibility="no-hide-descendants">
-        <NativeThemeHost matchContents ignoreSafeAreaKeyboardInsets>
-          <Component
-            modifiers={[
-              defaultMinSize({ minWidth: buttonSize }),
-              height(buttonSize),
-              ...(props.variant === "extended" ? [] : [width(buttonSize)]),
-            ]}
-            containerColor={containerColor}
-            onClick={props.onPress}
-            expanded={props.expanded}
-          >
-            <Component.Icon>
-              <Box modifiers={[size(iconSize, iconSize)]} />
-            </Component.Icon>
-            {props.variant === "extended" ? (
-              <ExtendedFloatingActionButton.Text>
-                <Text color={contentColor} style={{ ...typography, fontWeight: "500" }}>
-                  {props.label}
-                </Text>
-              </ExtendedFloatingActionButton.Text>
-            ) : null}
-          </Component>
-        </NativeThemeHost>
-      </View>
-      {/* The RN icon stays outside Compose so it cannot intercept native button taps. */}
-      <View
-        pointerEvents="none"
-        className="absolute inset-y-0 justify-center"
-        style={
-          props.variant === "extended" ? { left: 16 } : { left: 0, right: 0, alignItems: "center" }
-        }
-      >
-        <SymbolView
-          name={props.icon}
-          size={iconSize}
-          tintColorClassName={primary ? "accent-primary-foreground" : "accent-secondary-foreground"}
-        />
-      </View>
-    </View>
+      <SymbolView name={props.icon} size={iconSize} tintColor={contentColor} />
+      {extended ? (
+        <Text numberOfLines={1} style={{ color: contentColor, ...typography, fontWeight: "500" }}>
+          {props.label}
+        </Text>
+      ) : null}
+    </Pressable>
   );
 }

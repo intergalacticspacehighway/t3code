@@ -1,4 +1,4 @@
-import { requireNativeView } from "expo";
+import { requireNativeViewManager as requireNativeView } from "expo-modules-core";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 import type { VerticalHinge } from "../lib/layout";
 

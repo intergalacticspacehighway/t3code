@@ -1,8 +1,7 @@
-import { requireOptionalNativeModule } from "expo";
+import { requireOptionalNativeModule } from "expo-modules-core";
 import { Platform } from "react-native";
-import { useDeadlinePassed } from "../lib/clock";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
-import { useNativeLayoutMetrics, useNativeLayoutMetricsDeadline } from "./native-layout-metrics";
+import { useNativeLayoutMetrics } from "./native-layout-metrics";
 
 export { NATIVE_METRICS_TIMEOUT_MS } from "./native-layout-metrics";
 
@@ -22,15 +21,9 @@ export function nativeWorkspaceColumnsSupportedFor(metrics: NativeLayoutMetrics 
 }
 
 export function useNativeWorkspaceColumnsReady() {
-  const metrics = useNativeLayoutMetrics();
-  const metricsDeadline = useNativeLayoutMetricsDeadline();
-  const waiting =
-    !(Platform.OS === "ios" && Platform.isPad) &&
-    !!nativeControls?.ViewPrototypes?.T3NativeControls_LayoutMetrics &&
-    metrics === null;
-  // Without metrics by the deadline, use the compact navigator rather than staying blank.
-  const timedOut = useDeadlinePassed(waiting ? metricsDeadline : null);
-  return !waiting || timedOut;
+  // Do not stall initial Home render on ordinary iPhones waiting for a hinge probe;
+  // WorkspaceStackNavigator updates dynamically if T3LayoutMetricsView reports a hinge.
+  return true;
 }
 
 export function useNativeWorkspaceColumnsSupported() {

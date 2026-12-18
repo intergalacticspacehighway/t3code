@@ -1,12 +1,10 @@
 import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { Connection } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
-import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
-import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
-import {
-  BoundedThreadSnapshotLoader,
-  ThreadHistoryController,
-} from "@t3tools/client-runtime/state/threads";
+import * as ShellSnapshotLoader from "@t3tools/client-runtime/state/shell-snapshot-http";
+import * as PullRequestDiffLoader from "@t3tools/client-runtime/state/pull-request-diff-http";
+import * as BoundedThreadSnapshotLoader from "@t3tools/client-runtime/state/bounded-thread-snapshot-http";
+import * as ThreadHistoryController from "@t3tools/client-runtime/state/thread-history-controller";
 import { Platform } from "react-native";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
@@ -20,17 +18,8 @@ import * as ConnectionPlatform from "./platform";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
-const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
-
-const layerSnapshotLoader = Layer.mergeAll(
-  PullRequestDiffLoader.layer,
-  BoundedThreadSnapshotLoader.layer,
-  ShellSnapshotLoader.layer,
-  ThreadHistoryController.layer,
-  Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
-);
-
-// The sessions' config subscription options; the server config state reuses that subscription.
+// Defer evaluating the connection/RPC/contracts graph until the runtime is first mounted
+// (after Home paints cached rows from fast-startup-cache).
 const serverConfigOptions = {
   omitKeybindings: true,
   sparseSettings: true,
@@ -43,45 +32,53 @@ const serverConfigOptions = {
   modelCapabilityProfiles: true,
 };
 
-const layerClientState = ClientState.layer();
+function buildLayerConnection() {
+  const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(
+    Layer.provide(Runtime.layer),
+  );
 
-type ConnectionLayerSource =
-  | typeof layerClientState
-  | typeof Connection.layer
-  | typeof layerSnapshotLoader
-  | typeof Runtime.layer
-  | typeof ConnectionPlatform.layer
-  | typeof BackgroundActivity.layerObserver
-  | typeof BackgroundActivity.layerReporter;
+  const layerSnapshotLoader = Layer.mergeAll(
+    PullRequestDiffLoader.layer,
+    BoundedThreadSnapshotLoader.layer,
+    ShellSnapshotLoader.layer,
+    ThreadHistoryController.layer,
+    Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
+  );
 
-const layerProvidedClientConnection = layerClientState.pipe(
-  Layer.provideMerge(layerSnapshotLoader),
-  Layer.provideMerge(
-    Connection.layerWithOptions({
-      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
-      ...serverConfigOptions,
-      // Halves idle pings. The timeout is checked on ping ticks, after an unanswered ping
-      // and 15 s with no frame: within 25 s of the last frame (20 s at the 5 s default),
-      // and a host stalled for 10 s can lose the socket (15 s at the default).
-      pingInterval: "10 seconds",
-    }),
-  ),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      Runtime.layer,
-      layerProvidedConnectionPlatform,
-      BackgroundActivity.layerObserver,
+  const layerClientState = ClientState.layer();
+
+  const layerProvidedClientConnection = layerClientState.pipe(
+    Layer.provideMerge(layerSnapshotLoader),
+    Layer.provideMerge(
+      Connection.layerWithOptions({
+        routeOrder: Platform.OS === "android" ? "saved" : "responsive",
+        ...serverConfigOptions,
+        directWebSocketHeaders: Platform.OS === "android",
+        pingInterval: "10 seconds",
+      }),
     ),
-  ),
-);
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Runtime.layer,
+        layerProvidedConnectionPlatform,
+        BackgroundActivity.layerObserver,
+      ),
+    ),
+  );
 
-const layerConnection = BackgroundActivity.layerReporter.pipe(
-  Layer.provideMerge(layerProvidedClientConnection),
-);
+  const out = BackgroundActivity.layerReporter.pipe(
+    Layer.provideMerge(layerProvidedClientConnection),
+  );
+  return out;
+}
+
+type ConnectionLayer = ReturnType<typeof buildLayerConnection>;
+
+const layerConnection: ConnectionLayer = Layer.suspend(buildLayerConnection);
 
 export const connectionAtomRuntime: Atom.AtomRuntime<
-  Layer.Success<ConnectionLayerSource>,
-  Layer.Error<ConnectionLayerSource>
+  Layer.Success<ConnectionLayer>,
+  Layer.Error<ConnectionLayer>
 > = hotSwappableAtomRuntime({
   id: "t3.mobile.connection-runtime",
   hotModule: typeof module === "undefined" ? undefined : module.hot,

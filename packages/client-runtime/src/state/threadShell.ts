@@ -79,8 +79,12 @@ export function isShownUnderParent(
   lineage: OrchestrationV2ThreadShell["lineage"],
   delegatedUnderParent: ReadonlySet<string>,
 ): boolean {
+  const listed =
+    lineage.relationshipToParent !== "subagent" &&
+    lineage.sideChat !== true &&
+    lineage.workflowStep !== true;
   return (
-    !isListedThreadLineage(lineage) ||
+    !listed ||
     (delegatedUnderParent.size > 0 && delegatedUnderParent.has(threadKey(ref)))
   );
 }

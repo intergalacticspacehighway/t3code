@@ -457,6 +457,8 @@ const config: ExpoConfig = {
       "expo-build-properties",
       {
         android: {
+          // The Android parts of patches/react-native@0.88.1.patch only apply to a source build.
+          buildReactNativeFromSource: true,
           minSdkVersion: 24,
           // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs explicit InputMerger constructors for widgets.
           extraProguardRules: [
@@ -481,6 +483,9 @@ const config: ExpoConfig = {
     ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
+    "./plugins/withAndroidUncompressedFonts.cjs",
+    "./plugins/withAndroidEarlyReactHostStart.cjs",
+    "./plugins/withAndroidBaselineProfile.cjs",
     "./plugins/withAndroidInputBackground.cjs",
     "./plugins/withAndroidModernPopupMenu.cjs",
     "./plugins/withAndroidModernAlertDialog.cjs",

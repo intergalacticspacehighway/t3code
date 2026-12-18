@@ -452,12 +452,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
 
   const mentionableEnvironments = useMentionableEnvironments();
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
-  const mentionModelOptions = buildModelOptions(
-    props.serverConfig,
-    currentModelSelection,
-    undefined,
-    props.selectedThread.projectId,
-  );
+  const mentionModelOptions = draftMessage.includes("@")
+    ? buildModelOptions(
+        props.serverConfig,
+        currentModelSelection,
+        undefined,
+        props.selectedThread.projectId,
+      )
+    : [];
   const composerMenu = useComposerCommandMenu({
     projects,
     draftMessage: draftMessage,
@@ -467,7 +469,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     environments: offersLinkedEnvironments(props.serverConfig)
       ? mentionableEnvironments
       : NO_MACHINES,
-    linkedEnvironments: useLinkedEnvironments(props.environmentId),
+    linkedEnvironments: useLinkedEnvironments(
+      draftMessage.includes("@") ? props.environmentId : null,
+    ),
     currentThreadId: props.selectedThread.id,
     projectCwd: props.projectCwd,
     pullRequestProjectId: props.serverConfig ? (project?.id ?? null) : null,
@@ -1291,8 +1295,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
       </Animated.View>
 
-      <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
-      <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
+      {previewVideo !== null ? (
+        <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
+      ) : null}
+      {previewFile !== null ? (
+        <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
+      ) : null}
     </Animated.View>
   );
 };

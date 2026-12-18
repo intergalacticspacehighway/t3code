@@ -1890,6 +1890,7 @@ function ThreadHomeWidgetUnsupported() {
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 function ThreadAutomationMessageRow(props: {
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
@@ -1967,6 +1968,7 @@ function ThreadAutomationMessageRow(props: {
               <UserMessageContent
                 text={props.text}
                 environmentId={props.environmentId}
+                threadId={props.threadId}
                 context={props.context}
                 markdownStyles={props.markdownStyles}
                 reviewCommentColors={props.reviewCommentColors}
@@ -2206,8 +2208,9 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
   const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
   const enterAnimated = isFreshTimestamp(message.createdAt);
+  const Container = enterAnimated ? Animated.View : View;
   const content = (
-    <Animated.View
+    <Container
       className={cn(
         showAssistantMeta && !failedRun ? "mb-5 px-1" : "mb-1 px-1",
         hasWideBlock && "w-full",
@@ -2275,7 +2278,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
           </Text>
         </View>
       ) : null}
-    </Animated.View>
+    </Container>
   );
 
   const gallery =
@@ -2719,6 +2722,7 @@ function renderFeedEntry(
       return (
         <ThreadAutomationMessageRow
           environmentId={props.environmentId}
+          threadId={props.threadId}
           text={presentation.text}
           context={message.context}
           scheduledTaskId={presentation.scheduledTaskId}
@@ -2797,8 +2801,9 @@ function renderFeedEntry(
         (foldRowId !== null ||
           renderedText.trim().length > 0 ||
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
+      const UserContainer = enterAnimated ? Animated.View : View;
       return (
-        <Animated.View
+        <UserContainer
           // A prompt sits close to its own response; the answer's margin separates turns.
           className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
           {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
@@ -2987,6 +2992,7 @@ function renderFeedEntry(
                         <UserMessageContent
                           text={renderedText}
                           environmentId={props.environmentId}
+                          threadId={props.threadId}
                           context={message.context}
                           markdownStyles={styles}
                           reviewCommentColors={props.reviewCommentColors}
@@ -3078,7 +3084,7 @@ function renderFeedEntry(
               ) : null}
             </View>
           ) : null}
-        </Animated.View>
+        </UserContainer>
       );
     }
 
@@ -3146,6 +3152,7 @@ function renderFeedEntry(
 type UserMessageContentProps = {
   readonly text: string;
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly context?: OrchestrationMessageContext;
   readonly markdownStyles: MarkdownStyleSet;
   readonly reviewCommentColors: ReviewCommentColors;
@@ -3194,7 +3201,6 @@ function UserMessageContent(props: UserMessageContentProps) {
   const [selected, setSelected] = useState<{ contextId: string; label: string } | null>(null);
   const navigation = useNavigation();
   const openThreadLink = useOpenThreadLink(props.environmentId);
-  const { selectedThread } = useThreadSelection();
   const liveText = useLiveThreadLinkLabels(
     props.text,
     props.environmentId,
@@ -3236,7 +3242,7 @@ function UserMessageContent(props: UserMessageContentProps) {
     if (document) {
       navigation.navigate("ThreadAttachment", {
         environmentId: String(props.environmentId),
-        ...(selectedThread ? { threadId: String(selectedThread.id) } : {}),
+        threadId: String(props.threadId),
         attachmentId: document.attachmentId,
         name: document.name,
         mimeType: document.mimeType,
@@ -3544,26 +3550,27 @@ function DisclosureRow(props: {
     return anchor === undefined ? 0 : previous - (position - anchor);
   };
   const offset = useSyncExternalStore(subscribe, getOffset, getOffset);
-  const entering = !!layout && previous === undefined;
+  if (!layout) {
+    return (
+      <View collapsable={false} style={props.dimmed ? SYNC_DIMMED_STYLE : undefined}>
+        {props.children}
+      </View>
+    );
+  }
+  const entering = previous === undefined;
   return (
     <Animated.View
       collapsable={false}
-      style={
-        layout
-          ? {
-              opacity: entering && !layout.playing ? 0 : props.dimmed ? 0.76 : 1,
-              transform: [{ translateY: offset }],
-              transitionProperty: layout?.playing ? (entering ? "opacity" : "transform") : "none",
-              transitionDuration: entering
-                ? DISCLOSURE_DETAIL_FADE_MS
-                : THREAD_DISCLOSURE_TRANSITION_MS,
-              transitionDelay: entering ? DISCLOSURE_DETAIL_DELAY_MS : 0,
-              transitionTimingFunction: "ease-out",
-            }
-          : props.dimmed
-            ? SYNC_DIMMED_STYLE
-            : undefined
-      }
+      style={{
+        opacity: entering && !layout.playing ? 0 : props.dimmed ? 0.76 : 1,
+        transform: [{ translateY: offset }],
+        transitionProperty: layout.playing ? (entering ? "opacity" : "transform") : "none",
+        transitionDuration: entering
+          ? DISCLOSURE_DETAIL_FADE_MS
+          : THREAD_DISCLOSURE_TRANSITION_MS,
+        transitionDelay: entering ? DISCLOSURE_DETAIL_DELAY_MS : 0,
+        transitionTimingFunction: "ease-out",
+      }}
     >
       {props.children}
     </Animated.View>
@@ -3573,6 +3580,7 @@ function DisclosureRow(props: {
 // A thread switch remounts the feed. Starting from the last split pane's size lays rows out once,
 // instead of at width 0 and again when the new feed's own layout reports the same width.
 let lastSplitViewport: { windowWidth: number; width: number; height: number } | null = null;
+let lastCompactViewport: { windowWidth: number; windowHeight: number; width: number; height: number } | null = null;
 
 /** Tells mobile:metrics' probe the commit that first showed this thread's rows. */
 function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: string }) {
@@ -3629,7 +3637,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
   const headerMaterialVisibleRef = useRef(false);
-  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
   const { appearance } = useAppearancePreferences();
   const workRowSizing = deriveThreadWorkLogSizing({
     baseFontSize: appearance.baseFontSize,
@@ -3645,7 +3653,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const viewportWidth =
     settledPaneWidth !== null ? Math.round(settledPaneWidth) : measuredViewportWidth;
-  const [viewportHeight, setViewportHeight] = useState(() => initialSplitViewport?.height ?? 0);
+  const [initialCompactViewport] = useState(() =>
+    !splitLayout &&
+    lastCompactViewport?.windowWidth === windowWidth &&
+    lastCompactViewport?.windowHeight === windowHeight
+      ? lastCompactViewport
+      : null,
+  );
+  const [viewportHeight, setViewportHeight] = useState(() =>
+    splitLayout
+      ? (initialSplitViewport?.height ?? 0)
+      : (initialCompactViewport?.height ??
+        Math.max(240, Math.round(windowHeight - (Platform.OS === "android" ? 130 : 120)))),
+  );
   const [disclosureLayout, setDisclosureLayout] = useState<DisclosureLayout | null>(null);
   const disclosureMotionRef = useRef<DisclosureLayout | null>(null);
   const disclosureMotionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -4419,9 +4439,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const feedThreadKey = scopedThreadKey(props.environmentId, props.threadId);
   const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
   const [landedListKey, setLandedListKey] = useState<string | null>(null);
+  const [expandedDrawListKey, setExpandedDrawListKey] = useState<string | null>(null);
   // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
+  // Defer expanding drawDistance past the initial viewport until after the first visible frame paints.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- widens offscreen preload buffer after the initial reveal frame has painted
+  useEffect(() => {
+    if (landedListKey !== feedThreadKey) return;
+    const timer = setTimeout(() => setExpandedDrawListKey(feedThreadKey), 250);
+    return () => clearTimeout(timer);
+  }, [landedListKey, feedThreadKey]);
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
@@ -4639,6 +4667,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     const nextHeight = Math.round(event.nativeEvent.layout.height);
     if (splitLayout) lastSplitViewport = { windowWidth, width: nextWidth, height: nextHeight };
+    else lastCompactViewport = { windowWidth, windowHeight, width: nextWidth, height: nextHeight };
     setViewportWidth((current) => (Math.abs(current - nextWidth) > 1 ? nextWidth : current));
     setViewportHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
   };
@@ -5362,7 +5391,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           <KeyboardAwareLegendList
             ref={attachList}
             dataKey={feedThreadKey}
-            style={settling ? { flex: 1, opacity: 0 } : { flex: 1 }}
+            style={settling && jumpsToOpenAnchor ? { flex: 1, opacity: 0 } : { flex: 1 }}
             // RN 0.81+ drops inset-area touches (facebook/react-native#54123), making blank post-send space unscrollable.
             applyWorkaroundForContentInsetHitTestBug
             {...(Platform.OS === "ios" ? { ScrollViewComponent: ThreadFeedScrollView } : {})}
@@ -5403,7 +5432,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 : `message:${entry.message.role}`;
             }}
             getFixedItemSize={getFixedItemSize}
-            drawDistance={500}
+            getEstimatedItemSize={(_index, entry) => {
+              if (entry.type === "run-fold" || entry.type === "pending-fold") return 42;
+              if (entry.type === "work-toggle") return WORK_GROUP_TOGGLE_HEIGHT;
+              if (entry.type === "message") {
+                const len = entry.message.text.length;
+                return Math.min(420, Math.max(76, 56 + Math.ceil(len / 44) * 21));
+              }
+              if (entry.type === "activity-group" && entry.activities.some((a) => a.prominent)) {
+                return 127;
+              }
+              return 84;
+            }}
+            drawDistance={expandedDrawListKey === feedThreadKey ? 500 : 0}
             {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
             keyboardShouldPersistTaps="always"
             keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
@@ -5416,14 +5457,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               ? { estimatedListSize: { height: viewportHeight, width: viewportWidth } }
               : {})}
             scrollToOverflowEnabled
-            estimatedItemSize={180}
+            estimatedItemSize={110}
             alignItemsAtEnd
             initialScrollAtEnd
             onReady={() => {
               setLoadedListKey(feedThreadKey);
               reportMetrics(true);
               // Never leave the feed hidden if end following stalls short of the end.
-              landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+              landingFallback.current = setTimeout(() => {
+                setLandedListKey(feedThreadKey);
+              }, 1000);
             }}
             onLayout={handleMetricsChange}
             onMetricsChange={({ headerSize }) => {
@@ -5519,22 +5562,26 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           </View>
         ) : null}
-        <VideoPreviewModal
-          source={expandedVideo}
-          onRequestClose={closeVideoPreview}
-          onAttachFile={props.onAttachPreviewFile}
-        />
+        {expandedVideo !== null ? (
+          <VideoPreviewModal
+            source={expandedVideo}
+            onRequestClose={closeVideoPreview}
+            onAttachFile={props.onAttachPreviewFile}
+          />
+        ) : null}
         {setupDetailsOpen && props.worktreeSetup ? (
           <WorktreeSetupDetails
             {...props.worktreeSetup}
             onClose={() => setSetupDetailsThreadId(null)}
           />
         ) : null}
-        <FilePreviewModal
-          source={expandedFile}
-          onRequestClose={closeFilePreview}
-          onAttachFile={props.onAttachPreviewFile}
-        />
+        {expandedFile !== null ? (
+          <FilePreviewModal
+            source={expandedFile}
+            onRequestClose={closeFilePreview}
+            onAttachFile={props.onAttachPreviewFile}
+          />
+        ) : null}
         {toast && !toastExpired ? (
           <View
             pointerEvents="none"

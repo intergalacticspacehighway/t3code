@@ -16,7 +16,10 @@ import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 const PILL_HEIGHT = 36;
 const ERROR_MAX_WIDTH = 280;
 const IOS_BOTTOM_CHROME_CLEARANCE = 64;
-const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
+let cachedEntering: ReturnType<ReturnType<typeof FadeIn.duration>["reduceMotion"]> | null = null;
+function getEntering() {
+  return (cachedEntering ??= FadeIn.duration(180).reduceMotion(ReduceMotion.System));
+}
 
 export function GlobalVoiceInputControl(props: { readonly children: ReactNode }) {
   const voice = useGlobalVoiceInput();
@@ -27,7 +30,7 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   const pill = visible ? <EdgeDictationPill /> : null;
   return (
     <>
-      <View className="flex-1">{props.children}</View>
+      {props.children ? <View className="flex-1">{props.children}</View> : null}
       {pill && Platform.OS === "ios" ? <FullWindowOverlay>{pill}</FullWindowOverlay> : pill}
     </>
   );
@@ -76,7 +79,7 @@ function EdgeDictationPill() {
   return (
     <View pointerEvents="box-none" className="absolute inset-0">
       <Animated.View
-        entering={ENTERING}
+        entering={getEntering()}
         className="absolute flex-row items-center gap-1 overflow-hidden rounded-l-full border border-r-0 border-border bg-card pl-1 pr-1.5 shadow-md shadow-black/10"
         style={{
           bottom,

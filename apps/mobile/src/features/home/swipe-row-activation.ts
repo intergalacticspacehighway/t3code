@@ -1,11 +1,14 @@
 import { createContext, use, useSyncExternalStore } from "react";
 
+const MAX_LAZY_ACTIVE_SWIPE_ROWS = 3;
+
 /**
- * Only rows around the viewport enable swipe gestures and render actions.
- * Dormant rows keep the same child views so waking them preserves touches.
+ * Keeps rows dormant as lightweight native views during cold start and vertical scrolling,
+ * activating swipe gestures lazily when the user initiates a horizontal drag on a row.
  */
 export function createSwipeRowActivation() {
   let activeKeys = new Set<string>();
+  const activeOrder: string[] = [];
   // Turning a row's swipe gesture off ends a swipe in progress, so changes
   // wait until every finger that started on the list has lifted.
   const listTouches = new Set<string>();
@@ -25,6 +28,16 @@ export function createSwipeRowActivation() {
     activate(keys: ReadonlyArray<string>) {
       if (listTouches.size > 0) pendingKeys = keys;
       else apply(keys);
+    },
+    activateOne(key: string) {
+      if (activeKeys.has(key)) return;
+      const existing = activeOrder.indexOf(key);
+      if (existing >= 0) activeOrder.splice(existing, 1);
+      activeOrder.push(key);
+      while (activeOrder.length > MAX_LAZY_ACTIVE_SWIPE_ROWS) {
+        activeOrder.shift();
+      }
+      apply(activeOrder);
     },
     trackTouches(started: ReadonlyArray<string>, onScreen: ReadonlyArray<string>) {
       for (const id of started) listTouches.add(id);

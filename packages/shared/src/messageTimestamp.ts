@@ -49,12 +49,25 @@ export function formatMessageTimestamp(
   return `${sameYear ? f.date.format(timestamp) : dateWithYear} ${time}`;
 }
 
+const sharedFormattersByKey = new Map<string, ReturnType<typeof buildFormatters>>();
+
+function getSharedFormatters(timeZone: string, locale?: string, is24Hour?: boolean) {
+  const key = `${timeZone}|${locale ?? ""}|${is24Hour ?? ""}`;
+  let existing = sharedFormattersByKey.get(key);
+  if (existing === undefined) {
+    if (sharedFormattersByKey.size >= 16) sharedFormattersByKey.clear();
+    existing = buildFormatters(timeZone, locale, is24Hour);
+    sharedFormattersByKey.set(key, existing);
+  }
+  return existing;
+}
+
 /** `is24Hour` overrides the locale's hour cycle with the system clock preference when known. */
 export function createMessageTimeFormatter(is24Hour: boolean | undefined, locale?: string) {
   let cached: ReturnType<typeof buildFormatters> | null = null;
   return (input: string, nowMs?: number): string => {
     const { timeZone } = currentFormatters();
-    if (cached?.timeZone !== timeZone) cached = buildFormatters(timeZone, locale, is24Hour);
+    if (cached?.timeZone !== timeZone) cached = getSharedFormatters(timeZone, locale, is24Hour);
     return formatMessageTimestamp(input, nowMs, cached);
   };
 }

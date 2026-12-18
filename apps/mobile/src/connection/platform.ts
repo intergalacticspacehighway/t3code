@@ -20,6 +20,7 @@ import { AppState } from "react-native";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
+import { takePrefetchedNetworkState } from "../persistence/fast-startup-cache";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
@@ -28,7 +29,7 @@ import { createMobileNetworkState } from "./network-state";
 import * as ConnectionStorage from "./storage";
 
 const mobileNetworkState = createMobileNetworkState({
-  getNetworkState: () => Network.getNetworkStateAsync(),
+  getNetworkState: () => takePrefetchedNetworkState() ?? Network.getNetworkStateAsync(),
   addNetworkStateListener: (listener) => Network.addNetworkStateListener(listener),
   addAppStateListener: (listener) => AppState.addEventListener("change", listener),
 });

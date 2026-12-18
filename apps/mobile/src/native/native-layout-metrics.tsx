@@ -46,6 +46,18 @@ export function NativeLayoutMetricsProvider(props: { readonly children: ReactNod
   const publish = (next: NativeLayoutMetrics) => {
     latestMetrics = next;
     for (const settle of metricsWaiters) settle(next);
+    if (
+      !IS_PAD &&
+      metrics === null &&
+      !next.hasHinge &&
+      next.verticalBarEdge === "none" &&
+      next.reservedRegions.length === 0
+    ) {
+      // Ordinary iPhone first metrics carry no hinge/bar layout change; avoid forcing a full-tree
+      // re-render before Home's first rows commit.
+      setTimeout(() => setMetrics(next), 150);
+      return;
+    }
     setMetrics(next);
   };
   const deviceType = deriveDeviceType({ isPad: IS_PAD, metrics });

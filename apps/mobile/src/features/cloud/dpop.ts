@@ -11,6 +11,10 @@ import { msg } from "gt-react-native";
 
 import { MarkedText, translatableError, translatableMessage } from "@t3tools/client-runtime/errors";
 import * as SecureStore from "expo-secure-store";
+import {
+  takePrefetchedDpopKeyMatches,
+  takePrefetchedSecureItem,
+} from "../../persistence/fast-startup-cache";
 import { DpopProof } from "@t3tools/client-runtime/relay";
 import { DpopPublicJwk } from "@t3tools/shared/dpopCommon";
 import * as Layer from "effect/Layer";
@@ -89,8 +93,15 @@ interface NativeDpopKeys {
 
 // Platform crypto: in Hermes, @noble/curves blocks JS for about a second on its first P-256 key.
 // Imported lazily: loading `expo` at module scope breaks Node tests that import this file.
-const nativeDpopKeys = async () =>
-  (await import("expo")).requireNativeModule<NativeDpopKeys>("T3NativeControls");
+const nativeDpopKeys = async () => {
+  try {
+    return (await import("expo-modules-core")).requireNativeModule<NativeDpopKeys>(
+      "T3NativeControls",
+    );
+  } catch {
+    return (await import("expo")).requireNativeModule<NativeDpopKeys>("T3NativeControls");
+  }
+};
 
 function base64UrlToBytes(value: string): Uint8Array {
   return Result.getOrThrow(Base64Url.decode(value));
@@ -148,7 +159,9 @@ export const generateDpopProofKeyPair = Effect.fn("dpop.generateDpopProofKeyPair
 const loadStoredDpopProofKeyPair = Effect.fn("dpop.loadStoredDpopProofKeyPair")(
   function* (): Effect.fn.Return<DpopProofKeyPair | null, CloudDpopError> {
     const stored = yield* Effect.tryPromise({
-      try: () => SecureStore.getItemAsync(DPOP_PROOF_KEY_STORAGE_KEY),
+      try: () =>
+        takePrefetchedSecureItem(DPOP_PROOF_KEY_STORAGE_KEY) ??
+        SecureStore.getItemAsync(DPOP_PROOF_KEY_STORAGE_KEY),
       catch: cloudDpopError(msg("Could not read the DPoP proof key.")),
     });
     if (!stored) return null;
@@ -158,6 +171,7 @@ const loadStoredDpopProofKeyPair = Effect.fn("dpop.loadStoredDpopProofKeyPair")(
     const { d, ...publicJwk } = storedPrivateJwk;
     const matches = yield* Effect.tryPromise({
       try: async () =>
+        (await takePrefetchedDpopKeyMatches()) ??
         (await nativeDpopKeys()).dpopKeyMatches(
           base64UrlToBytes(d),
           uncompressedPublicKeyFromJwk(publicJwk),

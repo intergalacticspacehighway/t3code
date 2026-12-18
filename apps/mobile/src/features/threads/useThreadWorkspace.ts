@@ -1,20 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { missingWorkspacePath, type EnvironmentId } from "@t3tools/contracts";
 
+import { useSecondaryUiReady } from "../../persistence/fast-startup-cache";
 import { useProject } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom } from "../../state/server";
 
+const FALSE_ATOM = Atom.make(false);
+const EMPTY_CONFIGS_ATOM = Atom.make(new Map()) as unknown as typeof environmentServerConfigsAtom;
+
 export function useCanMoveThreadWorkspace(environmentId: EnvironmentId | null) {
+  const secondaryUiReady = useSecondaryUiReady();
   const permitted = useAtomValue(
-    projectEnvironment.moveThreadWorkspace.permissionAtom(environmentId),
+    secondaryUiReady ? projectEnvironment.moveThreadWorkspace.permissionAtom(environmentId) : FALSE_ATOM,
   );
   return useAtomValue(
-    environmentServerConfigsAtom,
+    secondaryUiReady ? environmentServerConfigsAtom : EMPTY_CONFIGS_ATOM,
     (configs) =>
       permitted &&
       environmentId !== null &&

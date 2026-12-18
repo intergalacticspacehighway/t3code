@@ -1,20 +1,11 @@
-import { NativeThemeHost } from "./ui/NativeThemeHost.android";
-import { Box, ExtendedFloatingActionButton, Icon, Text } from "@expo/ui/jetpack-compose";
-import {
-  defaultMinSize,
-  fillMaxWidth,
-  height,
-  onSizeChanged,
-  size,
-} from "@expo/ui/jetpack-compose/modifiers";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
-import { I18nManager, Pressable, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { resolveScaledTextRole } from "../lib/appearancePreferences";
+import { SymbolView } from "./ui/AppSymbol";
 
-/** Keep the animated width and icon positioning entirely inside Compose, not Yoga. */
+/** Pure React Native Material 3 extended/collapsed FAB, avoiding Jetpack Compose startup cost on Home. */
 export function ScrollComposeButton(props: {
   readonly expanded: boolean;
   readonly onPress: () => void;
@@ -27,68 +18,15 @@ export function ScrollComposeButton(props: {
   const typography = resolveScaledTextRole("footnote", appearance.baseFontSize);
   const { iconSize, fabSize: scaledFabSize } = useAndroidControlSizing();
   const fabSize = props.size ?? scaledFabSize;
-  const nativeSize = Math.max(56, fabSize);
-  const scale = fabSize / nativeSize;
-  const nativeIconSize = Math.round(iconSize / scale);
-  const [buttonWidth, setButtonWidth] = useState(nativeSize);
-  const rememberWidth = ({ width }: { width: number }) => {
-    setButtonWidth((previous) => Math.max(previous, width));
-  };
+  const radius = Math.round(16 * (fabSize / 56));
+  const bg = colors["--color-primary"];
+  const fg = colors["--color-primary-foreground"];
   return (
     <View
       pointerEvents="box-none"
       className={props.className}
       style={[{ left: 20 }, props.style, { height: fabSize }]}
     >
-      <View
-        pointerEvents="none"
-        importantForAccessibility="no-hide-descendants"
-        style={{
-          transform: [{ scale }],
-          transformOrigin: I18nManager.isRTL ? "top left" : "top right",
-        }}
-      >
-        <NativeThemeHost
-          matchContents={{ vertical: true }}
-          ignoreSafeAreaKeyboardInsets
-          style={{ width: "100%" }}
-        >
-          <Box modifiers={[fillMaxWidth()]} contentAlignment="centerEnd">
-            <ExtendedFloatingActionButton
-              expanded={props.expanded}
-              containerColor={colors["--color-primary"]}
-              modifiers={[
-                defaultMinSize({ minWidth: nativeSize }),
-                height(nativeSize),
-                onSizeChanged(rememberWidth),
-              ]}
-            >
-              <ExtendedFloatingActionButton.Icon>
-                <Box modifiers={[size(nativeIconSize, nativeIconSize)]}>
-                  <Icon
-                    source={require("../../assets/icons/compose.xml")}
-                    size={nativeIconSize}
-                    tint={colors["--color-primary-foreground"]}
-                  />
-                </Box>
-              </ExtendedFloatingActionButton.Icon>
-              <ExtendedFloatingActionButton.Text>
-                <Text
-                  color={colors["--color-primary-foreground"]}
-                  style={{
-                    fontSize: typography.fontSize / scale,
-                    lineHeight: typography.lineHeight / scale,
-                    fontWeight: "500",
-                  }}
-                >
-                  {gt`New thread`}
-                </Text>
-              </ExtendedFloatingActionButton.Text>
-            </ExtendedFloatingActionButton>
-          </Box>
-        </NativeThemeHost>
-      </View>
-      {/* The visual host is wider than the button; only this target intercepts list touches. */}
       <Pressable
         onPress={props.onPress}
         accessibilityRole="button"
@@ -99,11 +37,35 @@ export function ScrollComposeButton(props: {
           right: 0,
           top: 0,
           bottom: 0,
-          width: props.expanded ? buttonWidth * scale : fabSize,
-          borderRadius: 16 * scale,
+          height: fabSize,
+          width: props.expanded ? undefined : fabSize,
+          minWidth: fabSize,
+          paddingHorizontal: props.expanded ? 16 : 0,
+          borderRadius: radius,
+          backgroundColor: bg,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: props.expanded ? 10 : 0,
+          elevation: 6,
           overflow: "hidden",
         }}
-      />
+      >
+        <SymbolView name="square.and.pencil" size={iconSize} tintColor={fg} />
+        {props.expanded ? (
+          <Text
+            numberOfLines={1}
+            style={{
+              color: fg,
+              fontSize: typography.fontSize,
+              lineHeight: typography.lineHeight,
+              fontWeight: "500",
+            }}
+          >
+            {gt`New thread`}
+          </Text>
+        ) : null}
+      </Pressable>
     </View>
   );
 }

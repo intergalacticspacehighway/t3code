@@ -1,9 +1,17 @@
-import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  type AtomCommand,
+  createRuntimeCommand,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
-import * as MobilePreferences from "../persistence/mobile-preferences";
 import * as Runtime from "../lib/runtime";
+import * as MobilePreferences from "../persistence/mobile-preferences";
+import {
+  getFastStartupCache,
+  onSecondaryUiReady,
+} from "../persistence/fast-startup-cache";
 import { appAtomRegistry } from "./atom-registry";
 
 interface OptimisticPreferences {
@@ -11,7 +19,7 @@ interface OptimisticPreferences {
   readonly versions: Partial<Record<keyof MobilePreferences.Preferences, number>>;
 }
 
-type PreferencesUpdate =
+export type PreferencesUpdate =
   | Partial<MobilePreferences.Preferences>
   | {
       readonly transform: (
@@ -119,11 +127,85 @@ export function createMobilePreferencesState(
   return { preferencesAtom, save, savePreferences } as const;
 }
 
-const mobilePreferencesRuntime = Atom.runtime(Runtime.layer);
-const mobilePreferencesState = createMobilePreferencesState(mobilePreferencesRuntime);
+const fastCache = getFastStartupCache();
+const initialFastResult: AsyncResult.AsyncResult<MobilePreferences.Preferences, unknown> =
+  fastCache.initialPreferences !== null
+    ? AsyncResult.success(fastCache.initialPreferences as MobilePreferences.Preferences)
+    : fastCache.hasCachedShell
+      ? AsyncResult.success({})
+      : AsyncResult.initial();
 
-export const mobilePreferencesAtom = mobilePreferencesState.preferencesAtom;
-export const saveMobilePreferences = mobilePreferencesState.savePreferences;
+const fastStoredPreferencesAtom = Atom.make<
+  AsyncResult.AsyncResult<MobilePreferences.Preferences, unknown>
+>(initialFastResult).pipe(Atom.keepAlive, Atom.withLabel("mobile:preferences:fast-stored"));
+
+const fastOptimisticPatchAtom = Atom.make<OptimisticPreferences>({ values: {}, versions: {} }).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:preferences:fast-optimistic"),
+);
+const fastConfirmedPreferencesAtom = Atom.make<MobilePreferences.Preferences>({}).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:preferences:fast-confirmed"),
+);
+
+let liveHydrationStarted = false;
+let livePreferencesState: ReturnType<typeof createMobilePreferencesState> | null = null;
+
+function ensureLivePreferencesState() {
+  if (livePreferencesState !== null) return livePreferencesState;
+  const mobilePreferencesRuntime = Atom.runtime(Runtime.layer);
+  livePreferencesState = createMobilePreferencesState(mobilePreferencesRuntime);
+  if (!liveHydrationStarted) {
+    liveHydrationStarted = true;
+    appAtomRegistry.subscribe(
+      livePreferencesState.preferencesAtom,
+      (value) => {
+        if (AsyncResult.isSuccess(value)) {
+          appAtomRegistry.set(fastStoredPreferencesAtom, value);
+        }
+      },
+      { immediate: true },
+    );
+  }
+  return livePreferencesState;
+}
+
+// Defer mounting the full Effect Runtime.layer + MobilePreferencesStore until secondary UI is ready.
+onSecondaryUiReady(() => {
+  ensureLivePreferencesState();
+});
+
+export const mobilePreferencesAtom = Atom.make((get) => {
+  const stored = get(fastStoredPreferencesAtom);
+  const confirmed = get(fastConfirmedPreferencesAtom);
+  const optimistic = get(fastOptimisticPatchAtom);
+  return AsyncResult.map(stored, (preferences) => ({
+    ...preferences,
+    ...confirmed,
+    ...optimistic.values,
+  }));
+}).pipe(Atom.keepAlive, Atom.withLabel("mobile:preferences"));
+
+export const saveMobilePreferences: AtomCommand<
+  PreferencesUpdate,
+  MobilePreferences.Preferences,
+  unknown
+> = {
+  label: "mobile:preferences:save",
+  run: (registry, input) =>
+    Effect.suspend(() => ensureLivePreferencesState().savePreferences.run(registry, input)),
+};
+
+/** Direct helper for hot startup modules that avoids eagerly importing client-runtime/state/runtime. */
+export function saveMobilePreferencesPatch(
+  update: PreferencesUpdate,
+  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
+): Promise<unknown> {
+  return runAtomCommand(registry, saveMobilePreferences, update, {
+    label: saveMobilePreferences.label,
+  });
+}
+
 export const usageLimitsShowUsedAtom = Atom.make((get): boolean | null => {
   const preferences = get(mobilePreferencesAtom);
   if (!AsyncResult.isSuccess(preferences) || preferences.waiting) return null;

@@ -37,6 +37,34 @@ function createThreadScreenStore() {
     return stable;
   };
   const listeners = new Set<() => void>();
+  const prepare = (content: ThreadScreenContent): ThreadScreenContent | null => {
+    let next = content;
+    if ("props" in content) {
+      const latest = content.props as unknown as Record<string, unknown>;
+      const thread = threadKey(content.props);
+      if (thread !== handlers.thread) handlers = { thread, latest, stable: new Map() };
+      else handlers.latest = latest;
+      const shown = current !== null && "props" in current ? current : null;
+      const shownProps = (shown?.props ?? {}) as Record<string, unknown>;
+      // Controllers rebuild arrays and records with the same contents on most renders; the
+      // screen keeps the ones it has, so its memoized feed and composer skip the update.
+      const props = Object.fromEntries(
+        Object.entries(latest).map(([key, value]) => [
+          key,
+          typeof value === "function"
+            ? handler(key)
+            : sameContents(shownProps[key], value)
+              ? shownProps[key]
+              : value,
+        ]),
+      ) as unknown as ThreadDetailScreenProps;
+      const sameProps = shown !== null && shallowEqual(shown.props, props);
+      // Unchanged props keep their identity, so only the header re-renders when it alone changed.
+      if (sameProps && shown.header === content.header) return null;
+      next = { props: sameProps ? shown.props : props, header: content.header };
+    }
+    return next;
+  };
   return {
     getSnapshot: () => current,
     subscribe: (listener: () => void) => {
@@ -45,32 +73,15 @@ function createThreadScreenStore() {
         listeners.delete(listener);
       };
     },
+    /** Seeds initial content synchronously before ThreadScreenOutlet renders, avoiding a 2-commit mount. */
+    seedIfEmpty: (content: ThreadScreenContent) => {
+      if (current !== null) return;
+      const next = prepare(content);
+      if (next !== null) current = next;
+    },
     publish: (content: ThreadScreenContent) => {
-      let next = content;
-      if ("props" in content) {
-        const latest = content.props as unknown as Record<string, unknown>;
-        const thread = threadKey(content.props);
-        if (thread !== handlers.thread) handlers = { thread, latest, stable: new Map() };
-        else handlers.latest = latest;
-        const shown = current !== null && "props" in current ? current : null;
-        const shownProps = (shown?.props ?? {}) as Record<string, unknown>;
-        // Controllers rebuild arrays and records with the same contents on most renders; the
-        // screen keeps the ones it has, so its memoized feed and composer skip the update.
-        const props = Object.fromEntries(
-          Object.entries(latest).map(([key, value]) => [
-            key,
-            typeof value === "function"
-              ? handler(key)
-              : sameContents(shownProps[key], value)
-                ? shownProps[key]
-                : value,
-          ]),
-        ) as unknown as ThreadDetailScreenProps;
-        const sameProps = shown !== null && shallowEqual(shown.props, props);
-        // Unchanged props keep their identity, so only the header re-renders when it alone changed.
-        if (sameProps && shown.header === content.header) return;
-        next = { props: sameProps ? shown.props : props, header: content.header };
-      }
+      const next = prepare(content);
+      if (next === null) return;
       current = next;
       for (const listener of listeners) listener();
     },
@@ -147,6 +158,7 @@ export function ThreadScreenBinding({
   ...props
 }: ThreadDetailScreenProps & { readonly header?: ReactNode }) {
   const store = useContext(ThreadScreenContext)!;
+  store.seedIfEmpty({ props, header });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the route's thread screen props to the external store the outlet reads
   useLayoutEffect(() => {
     store.publish({ props, header });
@@ -162,6 +174,7 @@ export function ThreadScreenFallback({
   readonly header?: ReactNode;
 }) {
   const store = useContext(ThreadScreenContext)!;
+  store.seedIfEmpty({ fallback: children, header });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the fallback content and header to the external store the outlet reads
   useLayoutEffect(() => {
     store.publish({ fallback: children, header });

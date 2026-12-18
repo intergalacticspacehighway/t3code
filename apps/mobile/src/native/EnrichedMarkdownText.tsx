@@ -232,14 +232,41 @@ function codeBlockElement(
   return undefined;
 }
 
-export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
-  const { renderImage, resolveImageSource, fileEmbedLabel } = props;
-  const gt = useGT();
-  const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
-  const mathEnabled = mathRenderingEnabled && !props.userMessage;
-  // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
-  const accessibilityLabels = useMemo<AccessibilityLabels>(
-    () => ({
+const enrichedStyleCache = new WeakMap<
+  SelectableMarkdownTextProps["textStyle"],
+  Map<string, MarkdownStyle>
+>();
+
+function getCachedEnrichedStyle(
+  style: SelectableMarkdownTextProps["textStyle"],
+  dark: boolean,
+  fontScale: number,
+  textAlign?: SelectableMarkdownTextProps["textAlign"],
+): MarkdownStyle {
+  let byVariant = enrichedStyleCache.get(style);
+  if (byVariant === undefined) {
+    byVariant = new Map();
+    enrichedStyleCache.set(style, byVariant);
+  }
+  const key = `${dark ? 1 : 0}|${fontScale}|${textAlign ?? ""}`;
+  let cached = byVariant.get(key);
+  if (cached === undefined) {
+    const base = enrichedStyle(style, dark, fontScale);
+    cached = textAlign
+      ? { ...base, paragraph: { ...base.paragraph, textAlign } }
+      : base;
+    byVariant.set(key, cached);
+  }
+  return cached;
+}
+
+const accessibilityLabelsCache = new WeakMap<ReturnType<typeof useGT>, AccessibilityLabels>();
+const selectionMenuConfigCache = new WeakMap<ReturnType<typeof useGT>, TextSelectionMenuConfig>();
+
+function getCachedAccessibilityLabels(gt: ReturnType<typeof useGT>): AccessibilityLabels {
+  let cached = accessibilityLabelsCache.get(gt);
+  if (cached === undefined) {
+    cached = {
       list: {
         bulletPoint: gt`Bullet point`,
         nestedBulletPoint: gt`Nested bullet point`,
@@ -255,21 +282,37 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         links: gt({ context: "screen reader rotor category" })`Links`,
         images: gt({ context: "screen reader rotor category" })`Images`,
       },
-    }),
-    [gt],
-  );
-  // The library's built-in selection menu items default to English labels.
-  const selectionMenuConfig = useMemo<TextSelectionMenuConfig>(
-    () => ({
+    };
+    accessibilityLabelsCache.set(gt, cached);
+  }
+  return cached;
+}
+
+function getCachedSelectionMenuConfig(gt: ReturnType<typeof useGT>): TextSelectionMenuConfig {
+  let cached = selectionMenuConfigCache.get(gt);
+  if (cached === undefined) {
+    cached = {
       copy: { label: gt({ context: "verb" })`Copy` },
       copyAsMarkdown: { label: gt`Copy as Markdown` },
       copyImageUrl: {
         label: gt`Copy Image URL`,
         pluralLabels: { other: gt`Copy ${{ count: "{count}" }} Image URLs` },
       },
-    }),
-    [gt],
-  );
+    };
+    selectionMenuConfigCache.set(gt, cached);
+  }
+  return cached;
+}
+
+export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
+  const { renderImage, resolveImageSource, fileEmbedLabel } = props;
+  const gt = useGT();
+  const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
+  const mathEnabled = mathRenderingEnabled && !props.userMessage;
+  // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
+  const accessibilityLabels = getCachedAccessibilityLabels(gt);
+  // The library's built-in selection menu items default to English labels.
+  const selectionMenuConfig = getCachedSelectionMenuConfig(gt);
   const { windowsDrivePaths } = props;
   const { markdown, fileHrefs } = useMemo(() => {
     const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
@@ -386,19 +429,16 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }
   };
   const { fontScale } = useWindowDimensions();
-  const baseMarkdownStyle = useMemo(() => {
-    const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale);
-    return {
-      ...style,
-      paragraph: props.textAlign
-        ? { ...style.paragraph, textAlign: props.textAlign }
-        : style.paragraph,
-    };
-  }, [props.textStyle, props.textAlign, themeAppearance, fontScale]);
+  const baseMarkdownStyle = getCachedEnrichedStyle(
+    props.textStyle,
+    themeAppearance === "dark",
+    fontScale,
+    props.textAlign,
+  );
   // Link variants change as a message streams. The code renderer reads only the base style, so
   // it stays the same function and the library keeps its rendered blocks.
   const markdownStyle = useMemo(
-    () => ({ ...baseMarkdownStyle, linkVariants }),
+    () => (linkVariants === undefined ? baseMarkdownStyle : { ...baseMarkdownStyle, linkVariants }),
     [baseMarkdownStyle, linkVariants],
   );
   const renderers = {
@@ -531,7 +571,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     );
   };
 
-  return Platform.OS === "android" && props.fileContextMenu ? (
+  return Platform.OS === "android" && props.fileContextMenu && linkUrls.length > 0 ? (
     <Menu
       shouldOpenOnLongPress
       title={activeMenu?.menu.title}

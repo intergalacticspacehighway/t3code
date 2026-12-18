@@ -82,6 +82,11 @@ export class MobileDatabase extends Context.Service<
       kind: ClientCacheKind,
       cacheKey: string,
     ) => Effect.Effect<Option.Option<string>, MobileDatabaseError>;
+    readonly loadCacheSync?: (
+      environmentId: EnvironmentId,
+      kind: ClientCacheKind,
+      cacheKey: string,
+    ) => Option.Option<string> | null;
     readonly listCache: (
       kind: ClientCacheKind,
     ) => Effect.Effect<ReadonlyArray<string>, MobileDatabaseError>;
@@ -232,6 +237,24 @@ const makeLazy = Effect.gen(function* () {
         );
         return Option.fromNullishOr(row?.payload);
       }),
+      loadCacheSync: (environmentId, kind, cacheKey) => {
+        if (openedDatabase === null || closed) return null;
+        try {
+          const row = openedDatabase.getFirstSync<{ readonly payload: string }>(
+            `SELECT payload
+                   FROM client_cache
+                   WHERE environment_id = ? AND kind = ? AND cache_key = ?
+                     AND (kind != 'pull-request' OR updated_at >= ?)`,
+            environmentId,
+            kind,
+            cacheKey,
+            Date.now() - 30 * 24 * 60 * 60_000,
+          );
+          return Option.fromNullishOr(row?.payload);
+        } catch {
+          return null;
+        }
+      },
       listCache: Effect.fn("MobileDatabase.listCache")((kind) =>
         withDatabase("list-cache", (database) =>
           database.getAllAsync<{ readonly payload: string }>(

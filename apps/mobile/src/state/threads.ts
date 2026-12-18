@@ -16,6 +16,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { seedFastOpeningThreadSync } from "../persistence/fast-thread-cache";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -155,6 +156,13 @@ export function startOpeningEnvironmentThread(environmentId: EnvironmentId, thre
     outcomes: appAtomRegistry.get(pendingThreadCreationOutcomesAtom),
   });
   if (detailRef === null) return;
+  // Seed cached thread messages synchronously before navigation commits when not already in memory.
+  if (
+    typeof environmentThreadDetails.threadAtom === "function" &&
+    appAtomRegistry.get(environmentThreadDetails.threadAtom(detailRef)) === null
+  ) {
+    seedFastOpeningThreadSync(environmentId, threadId);
+  }
   const release = appAtomRegistry.mount(environmentThreads.stateAtom(environmentId, threadId));
   setTimeout(release, OPENING_THREAD_HOLD_MS);
 }

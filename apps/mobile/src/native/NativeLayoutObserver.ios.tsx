@@ -1,4 +1,7 @@
-import { requireNativeView, requireOptionalNativeModule } from "expo";
+import {
+  requireNativeViewManager as requireNativeView,
+  requireOptionalNativeModule,
+} from "expo-modules-core";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
 

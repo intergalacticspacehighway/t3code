@@ -1,13 +1,16 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Dimensions, Platform, Pressable, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 
 import { cn } from "../../lib/cn";
 import { useHoverGesture } from "../../lib/useHoverGesture";
 
-// iPhones do not emit pointer hover events; skipping Gesture.Hover() avoids mounting a native
-// gesture recognizer and overlay View on every touch list row.
-const SUPPORTS_POINTER_HOVER = Platform.OS !== "ios" || Platform.isPad;
+// Touch-only phones do not emit pointer hover events; skipping Gesture.Hover() avoids mounting a
+// native gesture recognizer and overlay View on every touch list row.
+const SUPPORTS_POINTER_HOVER =
+  Platform.OS === "ios"
+    ? Platform.isPad
+    : Math.min(Dimensions.get("window").width, Dimensions.get("window").height) >= 600;
 
 function HoverableRowPressable({
   children,
