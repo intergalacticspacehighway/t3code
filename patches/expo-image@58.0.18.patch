@@ -1,0 +1,64 @@
+diff --git a/build/ExpoImage.js b/build/ExpoImage.js
+index 5e7ef286bbcb9b037aeb362a4bd25b69f63a31a1..6d45a65b73438c1e500cdf2ff38b6ed77a5e1f4f 100644
+--- a/build/ExpoImage.js
++++ b/build/ExpoImage.js
+@@ -1,5 +1,5 @@
+ import { jsx as _jsx } from "react/jsx-runtime";
+-import { requireNativeView } from 'expo';
++import { requireNativeViewManager as requireNativeView } from 'expo-modules-core';
+ import React from 'react';
+ import { StyleSheet, Platform, processColor } from 'react-native';
+ const NativeExpoImage = requireNativeView('ExpoImage');
+diff --git a/build/Image.js b/build/Image.js
+index 50ca9d89736b7ffae623740cf59bec97ee802089..cd0dffd9dd2dd675bd166fdf5d3794bf48a92381 100644
+--- a/build/Image.js
++++ b/build/Image.js
+@@ -1,6 +1,6 @@
+ 'use client';
+ import { jsx as _jsx } from "react/jsx-runtime";
+-import { Platform, createSnapshotFriendlyRef } from 'expo';
++import { Platform, createSnapshotFriendlyRef } from 'expo-modules-core';
+ import React from 'react';
+ import { StyleSheet, processColor } from 'react-native';
+ import ExpoImage from './ExpoImage';
+diff --git a/build/ImageModule.js b/build/ImageModule.js
+index 195853d982df623fc879a2e2a565bcf54f487835..63933b6cfe9b6057fa584444bf213fcb07707f7c 100644
+--- a/build/ImageModule.js
++++ b/build/ImageModule.js
+@@ -1,4 +1,4 @@
+-import { requireNativeModule } from 'expo';
++import { requireNativeModule } from 'expo-modules-core';
+ export default requireNativeModule('ExpoImage');
+ 
+ //# sourceMappingURL=ImageModule.js.map
+diff --git a/build/observe.js b/build/observe.js
+index a52f16ba5bd296862beab17d89f6d81e32072c8e..e111bd65a1b455d79fb828cc2c412d6a07f80bbb 100644
+--- a/build/observe.js
++++ b/build/observe.js
+@@ -1,5 +1,5 @@
+ 'use client';
+-import { requireOptionalNativeModule } from 'expo';
++import { requireOptionalNativeModule } from 'expo-modules-core';
+ import { Dimensions, PixelRatio } from 'react-native';
+ const DEFAULT_OVERSIZE_THRESHOLD = 1.5;
+ // Guards `initObserveIntegrationIfNeeded` so repeated calls wire up the integration only once.
+diff --git a/build/utils/resolveSources.js b/build/utils/resolveSources.js
+index c9a6be301545a165c4020c6d95ea35f4841560dc..60476ff31c6183e0a53b64f4759ab4519fe56b0c 100644
+--- a/build/utils/resolveSources.js
++++ b/build/utils/resolveSources.js
+@@ -1,4 +1,4 @@
+-import { Platform } from 'expo';
++import { Platform } from 'expo-modules-core';
+ import { isImageRef } from '../utils';
+ import resolveAssetSource from './resolveAssetSource';
+ import { resolveBlurhashString, resolveThumbhashString } from './resolveHashString';
+diff --git a/build/utils.js b/build/utils.js
+index d5cbfc4bcfd2b428332f12b5f262df41fdec6031..0e4f29a12fcc08391aff3bfec75c28fcc241e96d 100644
+--- a/build/utils.js
++++ b/build/utils.js
+@@ -1,4 +1,4 @@
+-import { SharedRef } from 'expo';
++import { SharedRef } from 'expo-modules-core';
+ let loggedResizeModeDeprecationWarning = false;
+ let loggedRepeatDeprecationWarning = false;
+ let loggedFadeDurationDeprecationWarning = false;

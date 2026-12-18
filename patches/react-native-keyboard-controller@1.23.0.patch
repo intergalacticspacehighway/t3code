@@ -1,7 +1,8 @@
 diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt b/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
+index 6eb3817789f89c684d4b5e1830b21a9cc4b2ba03..315bcd3d281a61620901e31660ca7c016fa49841 100644
 --- a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
 +++ b/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
-@@ -66,6 +66,7 @@
+@@ -66,6 +66,7 @@ class KeyboardAnimationCallback(
    // state variables
    private var persistentKeyboardHeight = getCurrentKeyboardHeight()
    private var prevKeyboardHeight = getCurrentKeyboardHeight()
@@ -9,7 +10,7 @@ diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/K
    private var isKeyboardVisible = false
    private var isTransitioning = false
    private var duration = 0
-@@ -176,7 +177,10 @@
+@@ -176,7 +177,10 @@ class KeyboardAnimationCallback(
      // always verify insets, because sometimes default lifecycle methods may not be invoked
      // (when we press "Share" on Android 16, when Modal closes keyboard, when permission Alert presented etc.)
      val newHeight = getCurrentKeyboardHeight(insets)
@@ -39,7 +40,7 @@ index cdbd63359be9c04fbb0cb30b3cbd1e399bb72d9a..41a72bcc5ebde85237e6aa6bd8240712
  
    @objc func unmount() {
 diff --git a/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift b/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
-index 545a5b20f6caac289afdfd11cd7596d57de14122..fbdc9840113ee8caaac685d6f14d7d9f3c725c75 100644
+index 545a5b20f6caac289afdfd11cd7596d57de14122..8a576d9d04973af754e2d9d327fe96df2c8536be 100644
 --- a/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
 +++ b/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
 @@ -8,11 +8,17 @@
@@ -131,7 +132,7 @@ index ae97d611a7f727ebbb0e17eabbb3294e1cc76a2f..2ea1d2ddd3fac6ad418d97c700ab885f
    @objc public init(
      handler: @escaping (NSString, NSNumber, NSNumber, NSNumber, NSNumber) -> Void,
 diff --git a/lib/commonjs/components/KeyboardChatScrollView/index.js b/lib/commonjs/components/KeyboardChatScrollView/index.js
-index 0b78ff38d8f0a2360632df3d9988c0c32bd56b99..9600d6c8ac857a3f56753f49b5a52e3eb830eaba 100644
+index 0b78ff38d8f0a2360632df3d9988c0c32bd56b99..a32d1b6c916659a9de536983c141bf4bcea2ea0c 100644
 --- a/lib/commonjs/components/KeyboardChatScrollView/index.js
 +++ b/lib/commonjs/components/KeyboardChatScrollView/index.js
 @@ -28,9 +28,12 @@ const KeyboardChatScrollView = /*#__PURE__*/(0, _react.forwardRef)(({
@@ -175,10 +176,13 @@ index 0b78ff38d8f0a2360632df3d9988c0c32bd56b99..9600d6c8ac857a3f56753f49b5a52e3e
    });
    (0, _useEndVisible.useEndVisible)({
      scroll,
-@@ -91,10 +99,26 @@ const KeyboardChatScrollView = /*#__PURE__*/(0, _react.forwardRef)(({
+@@ -89,12 +97,28 @@ const KeyboardChatScrollView = /*#__PURE__*/(0, _react.forwardRef)(({
+   // larger values only allow scrolling to a fully blank screen which is not
+   // the use case for this library. If you found this comment and it causes
    // a bug for you, please open an issue.
-   const totalPadding = (0, _reanimated.useDerivedValue)(() => Math.min(layout.value.height, Math.max(blankSpace.value, padding.value + extraContentPadding.value)));
- 
+-  const totalPadding = (0, _reanimated.useDerivedValue)(() => Math.min(layout.value.height, Math.max(blankSpace.value, padding.value + extraContentPadding.value)));
++  const totalPadding = (0, _reanimated.useDerivedValue)(() => { const effective = Math.max(blankSpace.value, padding.value + extraContentPadding.value); return layout.value.height > 0 ? Math.min(layout.value.height, effective) : effective; });
++
 +  // iOS applies the destination contentInset and contentOffset together at
 +  // keyboard-animation start. Report the presentation height only while it is larger
 +  // (closing): a smaller one sends end-following short of the native end, so it bounces.
@@ -194,7 +198,7 @@ index 0b78ff38d8f0a2360632df3d9988c0c32bd56b99..9600d6c8ac857a3f56753f49b5a52e3e
 +      });
 +    }
 +  }, [onContentInsetChange]);
-+
+ 
    // Scroll indicator inset = keyboard + extraContentPadding (excludes blankSpace).
    // Apps that render into the unsafe area can supply a negative
    // scrollIndicatorInsets adjustment at the application layer.
@@ -431,7 +435,7 @@ index f27c5a095129cf60831088a73ce94d44f3ba52cd..3c2f7569510d0a56fd937b6e91a6adc0
    const keepFocus = (options === null || options === void 0 ? void 0 : options.keepFocus) ?? false;
    const animated = (options === null || options === void 0 ? void 0 : options.animated) ?? true;
 diff --git a/lib/module/components/KeyboardChatScrollView/index.js b/lib/module/components/KeyboardChatScrollView/index.js
-index e0c83918d9569e2ff541e45d31460121c73ec225..724c62e2892f75f6bb53844b84c1ade1bf87c7ec 100644
+index e0c83918d9569e2ff541e45d31460121c73ec225..0ad516c43c39e80a0803485260f53f9b87662c3f 100644
 --- a/lib/module/components/KeyboardChatScrollView/index.js
 +++ b/lib/module/components/KeyboardChatScrollView/index.js
 @@ -1,9 +1,9 @@
@@ -488,10 +492,13 @@ index e0c83918d9569e2ff541e45d31460121c73ec225..724c62e2892f75f6bb53844b84c1ade1
    });
    useEndVisible({
      scroll,
-@@ -84,10 +92,26 @@ const KeyboardChatScrollView = /*#__PURE__*/forwardRef(({
+@@ -82,12 +90,28 @@ const KeyboardChatScrollView = /*#__PURE__*/forwardRef(({
+   // larger values only allow scrolling to a fully blank screen which is not
+   // the use case for this library. If you found this comment and it causes
    // a bug for you, please open an issue.
-   const totalPadding = useDerivedValue(() => Math.min(layout.value.height, Math.max(blankSpace.value, padding.value + extraContentPadding.value)));
- 
+-  const totalPadding = useDerivedValue(() => Math.min(layout.value.height, Math.max(blankSpace.value, padding.value + extraContentPadding.value)));
++  const totalPadding = useDerivedValue(() => { const effective = Math.max(blankSpace.value, padding.value + extraContentPadding.value); return layout.value.height > 0 ? Math.min(layout.value.height, effective) : effective; });
++
 +  // iOS applies the destination contentInset and contentOffset together at
 +  // keyboard-animation start. Report the presentation height only while it is larger
 +  // (closing): a smaller one sends end-following short of the native end, so it bounces.
@@ -507,7 +514,7 @@ index e0c83918d9569e2ff541e45d31460121c73ec225..724c62e2892f75f6bb53844b84c1ade1
 +      });
 +    }
 +  }, [onContentInsetChange]);
-+
+ 
    // Scroll indicator inset = keyboard + extraContentPadding (excludes blankSpace).
    // Apps that render into the unsafe area can supply a negative
    // scrollIndicatorInsets adjustment at the application layer.
@@ -818,7 +825,7 @@ index 5c92b3850e21039eb7f11eb2944e2478c0ebab88..01d310135f5328f687087db09d9efb6a
 +declare function useFrozenPadding({ freeze, offset, padding, currentHeight, }: UseFrozenPaddingOptions): void;
  export { useFrozenPadding };
 diff --git a/src/components/KeyboardChatScrollView/index.tsx b/src/components/KeyboardChatScrollView/index.tsx
-index 935bc71dabad6cd5c82bab77f64b5b6e1e5dc9b6..5306506e791c64e6c64abc91499c8974ac318301 100644
+index 935bc71dabad6cd5c82bab77f64b5b6e1e5dc9b6..e0a6dba521c6707af11bb8527a29354c4fd91a59 100644
 --- a/src/components/KeyboardChatScrollView/index.tsx
 +++ b/src/components/KeyboardChatScrollView/index.tsx
 @@ -1,9 +1,13 @@
@@ -877,15 +884,20 @@ index 935bc71dabad6cd5c82bab77f64b5b6e1e5dc9b6..5306506e791c64e6c64abc91499c8974
      });
  
      useEndVisible({
-@@ -109,13 +121,40 @@ const KeyboardChatScrollView: React.ForwardRefExoticComponent<
-       ),
-     );
- 
--    // Scroll indicator inset = keyboard + extraContentPadding (excludes blankSpace).
--    // Apps that render into the unsafe area can supply a negative
--    // scrollIndicatorInsets adjustment at the application layer.
--    const indicatorPadding = useDerivedValue(
--      () => padding.value + extraContentPadding.value,
+@@ -102,20 +114,45 @@ const KeyboardChatScrollView: React.ForwardRefExoticComponent<
+     // larger values only allow scrolling to a fully blank screen which is not
+     // the use case for this library. If you found this comment and it causes
+     // a bug for you, please open an issue.
+-    const totalPadding = useDerivedValue(() =>
+-      Math.min(
+-        layout.value.height,
+-        Math.max(blankSpace.value, padding.value + extraContentPadding.value),
+-      ),
++    const totalPadding = useDerivedValue(() => {
++      const effective = Math.max(blankSpace.value, padding.value + extraContentPadding.value);
++      return layout.value.height > 0 ? Math.min(layout.value.height, effective) : effective;
++    });
++
 +    // iOS applies the destination contentInset and contentOffset together at
 +    // keyboard-animation start. Report the presentation height only while it is larger
 +    // (closing): a smaller one sends end-following short of the native end, so it bounces.
@@ -901,6 +913,11 @@ index 935bc71dabad6cd5c82bab77f64b5b6e1e5dc9b6..5306506e791c64e6c64abc91499c8974
 +        : totalPadding.value,
      );
  
+-    // Scroll indicator inset = keyboard + extraContentPadding (excludes blankSpace).
+-    // Apps that render into the unsafe area can supply a negative
+-    // scrollIndicatorInsets adjustment at the application layer.
+-    const indicatorPadding = useDerivedValue(
+-      () => padding.value + extraContentPadding.value,
 +    // Mirror the effective bottom padding (keyboard + composer + blank floor)
 +    // to the consumer — a virtualized list needs it in its own scroll math or
 +    // its end/maintain targets point at the under-the-keyboard resting offset.
@@ -912,8 +929,8 @@ index 935bc71dabad6cd5c82bab77f64b5b6e1e5dc9b6..5306506e791c64e6c64abc91499c8974
 +        }
 +      },
 +      [onContentInsetChange],
-+    );
-+
+     );
+ 
 +    // Scroll indicator inset = keyboard only (excludes extraContentPadding and
 +    // blankSpace): with a floating composer the indicator track should run the
 +    // full height of the scroll view, behind the composer, like iOS Messages.

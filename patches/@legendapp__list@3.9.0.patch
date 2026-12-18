@@ -1,7 +1,16 @@
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d1ef217fd 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..cead23f459fa2ec3859e83f30d2970567bd653c9 100644
 --- a/react-native.js
 +++ b/react-native.js
+@@ -993,7 +993,7 @@ var initialScrollWatchdog = {
+   },
+   didReachTarget(newScroll, watchdog) {
+     const nextDistance = Math.abs(newScroll - watchdog.targetOffset);
+-    return nextDistance <= INITIAL_SCROLL_MIN_TARGET_OFFSET;
++    return nextDistance <= (Platform.OS === "android" ? 2 : INITIAL_SCROLL_MIN_TARGET_OFFSET);
+   },
+   get(state) {
+     var _a3, _b;
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
@@ -12,7 +21,92 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -7486,6 +7487,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -2610,7 +2611,7 @@ function getResolvedScrollCompletionState(ctx, scrollingTo) {
+     // A measurement moved the target away from the offset already issued.
+     didTargetOffsetChange: Math.abs(clampedTargetOffset - ((_a3 = scrollingTo.targetOffset) != null ? _a3 : scrollingTo.offset)) > 1,
+     hasMeasuredIndexTarget,
+-    isAtResolvedTarget: !isWaitingForNativeEnd && Math.abs(scroll - maxOffset) < 1 && (diff1 < 1 || canUseAdjustedCompletion && diff2 < 1)
++    isAtResolvedTarget: !isWaitingForNativeEnd && Math.abs(scroll - maxOffset) <= (Platform.OS === "android" && scrollingTo.isInitialScroll ? 2 : 1) && (diff1 <= (Platform.OS === "android" && scrollingTo.isInitialScroll ? 2 : 1) || canUseAdjustedCompletion && diff2 <= (Platform.OS === "android" && scrollingTo.isInitialScroll ? 2 : 1))
+   };
+ }
+ function checkFinishedScrollFrame(ctx) {
+@@ -2640,7 +2641,8 @@ function checkFinishedScrollFallback(ctx) {
+   const canFinishInitialWithoutNativeProgress = scrollingTo !== void 0 ? shouldFinishInitialScrollWithoutNativeProgress(state, scrollingTo) : false;
+   const slowTimeout = (scrollingTo == null ? void 0 : scrollingTo.isInitialScroll) && !shouldFinishInitialZeroTarget && !canFinishInitialWithoutNativeProgress || !state.didContainersLayout || // Allow native animations to deliver their first event after an idle period.
+   Platform.OS !== "web" && !!(scrollingTo == null ? void 0 : scrollingTo.animated);
+-  const initialDelay = shouldFinishInitialZeroTarget || canFinishInitialWithoutNativeProgress ? 0 : silentInitialDispatch ? SILENT_INITIAL_SCROLL_RETRY_DELAY_MS : slowTimeout ? 500 : 100;
++  const isInstantInitialScroll = !!(scrollingTo == null ? void 0 : scrollingTo.isInitialScroll) && !(scrollingTo == null ? void 0 : scrollingTo.animated);
++  const initialDelay = shouldFinishInitialZeroTarget || canFinishInitialWithoutNativeProgress ? 0 : silentInitialDispatch ? SILENT_INITIAL_SCROLL_RETRY_DELAY_MS : isInstantInitialScroll ? 32 : slowTimeout ? 500 : 100;
+   let numChecks = 0;
+   let previousScroll = state.scrollPending;
+   const scheduleFallbackCheck = (delay) => {
+@@ -2694,13 +2696,16 @@ function checkFinishedScrollFallback(ctx) {
+       } else {
+         if (isNativeInitialPending || shouldRetryUnalignedInitialScroll) {
+           const watchdog = initialScrollWatchdog.get(state);
+-          const targetOffset = Platform.OS === "web" ? completionState.clampedTargetOffset : (_g = (_f = watchdog == null ? void 0 : watchdog.targetOffset) != null ? _f : isStillScrollingTo.targetOffset) != null ? _g : state.scrollPending;
+-          if (Platform.OS === "web" && watchdog) {
++          const targetOffset = shouldRetryUnalignedInitialScroll || Platform.OS === "web" ? completionState.clampedTargetOffset : (_g = (_f = watchdog == null ? void 0 : watchdog.targetOffset) != null ? _f : isStillScrollingTo.targetOffset) != null ? _g : state.scrollPending;
++          if (shouldRetryUnalignedInitialScroll) {
++            isStillScrollingTo.targetOffset = targetOffset;
++          }
++          if (watchdog) {
+             watchdog.targetOffset = targetOffset;
+           }
+           scrollToFallbackOffset(ctx, targetOffset);
+         }
+-        scheduleFallbackCheck(silentInitialDispatch ? SILENT_INITIAL_SCROLL_RETRY_DELAY_MS : 100);
++        scheduleFallbackCheck(silentInitialDispatch ? SILENT_INITIAL_SCROLL_RETRY_DELAY_MS : isInstantInitialScroll ? 32 : 100);
+       }
+     }
+   };
+@@ -3503,21 +3508,19 @@ function evaluateBootstrapInitialScroll(ctx) {
+   const previousVisibleIndices = bootstrapInitialScroll.visibleIndices;
+   bootstrapInitialScroll.previousResolvedOffset = resolvedOffset;
+   bootstrapInitialScroll.visibleIndices = visibleIndices;
+-  if (didResolvedOffsetChange) {
+-    bootstrapInitialScroll.scroll = resolvedOffset;
+-    queueBootstrapInitialScrollReevaluation(state);
+-    return;
+-  }
+   if (!areMountedBufferedIndicesMeasured || !areVisibleIndicesMeasured) {
++    if (didResolvedOffsetChange) {
++      bootstrapInitialScroll.scroll = resolvedOffset;
++      queueBootstrapInitialScrollReevaluation(state);
++    }
+     return;
+   }
+-  const didRevealSettle = previousResolvedOffset !== void 0 && Math.abs(previousResolvedOffset - resolvedOffset) <= DEFAULT_BOOTSTRAP_REVEAL_EPSILON && doVisibleIndicesMatch(previousVisibleIndices, visibleIndices);
+-  if (!didRevealSettle) {
+-    queueBootstrapInitialScrollReevaluation(state);
+-    return;
+-  }
++  bootstrapInitialScroll.scroll = resolvedOffset;
+   if (Platform.OS !== "web" && Platform.OS !== "android" && Math.abs(bootstrapInitialScroll.seedContentOffset - resolvedOffset) <= 1 && Math.abs(getObservedBootstrapInitialScrollOffset(state) - resolvedOffset) <= 1) {
+     finishBootstrapInitialScrollWithoutScroll(ctx, resolvedOffset);
++  } else if (Platform.OS === "android" && state.refScroller.current) {
++    state.refScroller.current.scrollTo({ animated: false, ...getNativeScrollPoint(ctx, resolvedOffset, state.props.horizontal) });
++    finishBootstrapInitialScrollWithoutScroll(ctx, resolvedOffset);
+   } else {
+     clearBootstrapInitialScrollSession(state);
+     dispatchInitialScroll(ctx, {
+@@ -3869,6 +3872,15 @@ function updateItemPositions(ctx, dataChanged, {
+         offset: calculateOffsetForIndex(ctx, index)
+       });
+     }, "scrollTargetRetarget");
++  } else if (scrollingTo && scrollingTo.isInitialScroll && !scrollingTo.animated) {
++    const nextTarget = getCurrentTargetOffset(ctx, scrollingTo);
++    const prevTarget = scrollingTo.targetOffset != null ? scrollingTo.targetOffset : scrollingTo.offset;
++    if (Math.abs(nextTarget - prevTarget) > 1) {
++      scrollingTo.targetOffset = nextTarget;
++      const watchdog = initialScrollWatchdog.get(state);
++      if (watchdog) watchdog.targetOffset = nextTarget;
++      scrollToFallbackOffset(ctx, nextTarget);
++    }
+   }
+   if (snapToIndices) {
+     updateSnapToOffsets(ctx);
+@@ -7486,6 +7498,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -23,7 +117,21 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8288,7 +8293,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -7700,7 +7716,12 @@ function onScroll(ctx, event, notify = true) {
+     !hadPreservedEndAnchorCorrection && Math.abs(newScroll - previousScroll) > 1
+   );
+   if (state.scrollingTo) {
+-    checkFinishedScroll(ctx);
++    if (state.scrollingTo.isInitialScroll && !state.scrollingTo.animated) {
++      checkFinishedScrollFrame(ctx);
++    }
++    if (state.scrollingTo) {
++      checkFinishedScroll(ctx);
++    }
+   }
+   if (notify && state.props.onScroll) {
+     if (shouldDeferPublicOnScroll(state)) {
+@@ -8288,7 +8309,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -36,9 +144,18 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..ab32020e23a18cddeb06730786cd6d4ada6bb3cb 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..69713cb77f17ad5cb9ed24cbfdc79491a1cef318 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
+@@ -972,7 +972,7 @@ var initialScrollWatchdog = {
+   },
+   didReachTarget(newScroll, watchdog) {
+     const nextDistance = Math.abs(newScroll - watchdog.targetOffset);
+-    return nextDistance <= INITIAL_SCROLL_MIN_TARGET_OFFSET;
++    return nextDistance <= (Platform.OS === "android" ? 2 : INITIAL_SCROLL_MIN_TARGET_OFFSET);
+   },
+   get(state) {
+     var _a3, _b;
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
@@ -49,7 +166,92 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..ab32020e23a18cddeb06730786cd6d4a
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -7465,6 +7466,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -2589,7 +2590,7 @@ function getResolvedScrollCompletionState(ctx, scrollingTo) {
+     // A measurement moved the target away from the offset already issued.
+     didTargetOffsetChange: Math.abs(clampedTargetOffset - ((_a3 = scrollingTo.targetOffset) != null ? _a3 : scrollingTo.offset)) > 1,
+     hasMeasuredIndexTarget,
+-    isAtResolvedTarget: !isWaitingForNativeEnd && Math.abs(scroll - maxOffset) < 1 && (diff1 < 1 || canUseAdjustedCompletion && diff2 < 1)
++    isAtResolvedTarget: !isWaitingForNativeEnd && Math.abs(scroll - maxOffset) <= (Platform.OS === "android" && scrollingTo.isInitialScroll ? 2 : 1) && (diff1 <= (Platform.OS === "android" && scrollingTo.isInitialScroll ? 2 : 1) || canUseAdjustedCompletion && diff2 <= (Platform.OS === "android" && scrollingTo.isInitialScroll ? 2 : 1))
+   };
+ }
+ function checkFinishedScrollFrame(ctx) {
+@@ -2619,7 +2620,8 @@ function checkFinishedScrollFallback(ctx) {
+   const canFinishInitialWithoutNativeProgress = scrollingTo !== void 0 ? shouldFinishInitialScrollWithoutNativeProgress(state, scrollingTo) : false;
+   const slowTimeout = (scrollingTo == null ? void 0 : scrollingTo.isInitialScroll) && !shouldFinishInitialZeroTarget && !canFinishInitialWithoutNativeProgress || !state.didContainersLayout || // Allow native animations to deliver their first event after an idle period.
+   Platform.OS !== "web" && !!(scrollingTo == null ? void 0 : scrollingTo.animated);
+-  const initialDelay = shouldFinishInitialZeroTarget || canFinishInitialWithoutNativeProgress ? 0 : silentInitialDispatch ? SILENT_INITIAL_SCROLL_RETRY_DELAY_MS : slowTimeout ? 500 : 100;
++  const isInstantInitialScroll = !!(scrollingTo == null ? void 0 : scrollingTo.isInitialScroll) && !(scrollingTo == null ? void 0 : scrollingTo.animated);
++  const initialDelay = shouldFinishInitialZeroTarget || canFinishInitialWithoutNativeProgress ? 0 : silentInitialDispatch ? SILENT_INITIAL_SCROLL_RETRY_DELAY_MS : isInstantInitialScroll ? 32 : slowTimeout ? 500 : 100;
+   let numChecks = 0;
+   let previousScroll = state.scrollPending;
+   const scheduleFallbackCheck = (delay) => {
+@@ -2673,13 +2675,16 @@ function checkFinishedScrollFallback(ctx) {
+       } else {
+         if (isNativeInitialPending || shouldRetryUnalignedInitialScroll) {
+           const watchdog = initialScrollWatchdog.get(state);
+-          const targetOffset = Platform.OS === "web" ? completionState.clampedTargetOffset : (_g = (_f = watchdog == null ? void 0 : watchdog.targetOffset) != null ? _f : isStillScrollingTo.targetOffset) != null ? _g : state.scrollPending;
+-          if (Platform.OS === "web" && watchdog) {
++          const targetOffset = shouldRetryUnalignedInitialScroll || Platform.OS === "web" ? completionState.clampedTargetOffset : (_g = (_f = watchdog == null ? void 0 : watchdog.targetOffset) != null ? _f : isStillScrollingTo.targetOffset) != null ? _g : state.scrollPending;
++          if (shouldRetryUnalignedInitialScroll) {
++            isStillScrollingTo.targetOffset = targetOffset;
++          }
++          if (watchdog) {
+             watchdog.targetOffset = targetOffset;
+           }
+           scrollToFallbackOffset(ctx, targetOffset);
+         }
+-        scheduleFallbackCheck(silentInitialDispatch ? SILENT_INITIAL_SCROLL_RETRY_DELAY_MS : 100);
++        scheduleFallbackCheck(silentInitialDispatch ? SILENT_INITIAL_SCROLL_RETRY_DELAY_MS : isInstantInitialScroll ? 32 : 100);
+       }
+     }
+   };
+@@ -3482,21 +3487,19 @@ function evaluateBootstrapInitialScroll(ctx) {
+   const previousVisibleIndices = bootstrapInitialScroll.visibleIndices;
+   bootstrapInitialScroll.previousResolvedOffset = resolvedOffset;
+   bootstrapInitialScroll.visibleIndices = visibleIndices;
+-  if (didResolvedOffsetChange) {
+-    bootstrapInitialScroll.scroll = resolvedOffset;
+-    queueBootstrapInitialScrollReevaluation(state);
+-    return;
+-  }
+   if (!areMountedBufferedIndicesMeasured || !areVisibleIndicesMeasured) {
++    if (didResolvedOffsetChange) {
++      bootstrapInitialScroll.scroll = resolvedOffset;
++      queueBootstrapInitialScrollReevaluation(state);
++    }
+     return;
+   }
+-  const didRevealSettle = previousResolvedOffset !== void 0 && Math.abs(previousResolvedOffset - resolvedOffset) <= DEFAULT_BOOTSTRAP_REVEAL_EPSILON && doVisibleIndicesMatch(previousVisibleIndices, visibleIndices);
+-  if (!didRevealSettle) {
+-    queueBootstrapInitialScrollReevaluation(state);
+-    return;
+-  }
++  bootstrapInitialScroll.scroll = resolvedOffset;
+   if (Platform.OS !== "web" && Platform.OS !== "android" && Math.abs(bootstrapInitialScroll.seedContentOffset - resolvedOffset) <= 1 && Math.abs(getObservedBootstrapInitialScrollOffset(state) - resolvedOffset) <= 1) {
+     finishBootstrapInitialScrollWithoutScroll(ctx, resolvedOffset);
++  } else if (Platform.OS === "android" && state.refScroller.current) {
++    state.refScroller.current.scrollTo({ animated: false, ...getNativeScrollPoint(ctx, resolvedOffset, state.props.horizontal) });
++    finishBootstrapInitialScrollWithoutScroll(ctx, resolvedOffset);
+   } else {
+     clearBootstrapInitialScrollSession(state);
+     dispatchInitialScroll(ctx, {
+@@ -3848,6 +3851,15 @@ function updateItemPositions(ctx, dataChanged, {
+         offset: calculateOffsetForIndex(ctx, index)
+       });
+     }, "scrollTargetRetarget");
++  } else if (scrollingTo && scrollingTo.isInitialScroll && !scrollingTo.animated) {
++    const nextTarget = getCurrentTargetOffset(ctx, scrollingTo);
++    const prevTarget = scrollingTo.targetOffset != null ? scrollingTo.targetOffset : scrollingTo.offset;
++    if (Math.abs(nextTarget - prevTarget) > 1) {
++      scrollingTo.targetOffset = nextTarget;
++      const watchdog = initialScrollWatchdog.get(state);
++      if (watchdog) watchdog.targetOffset = nextTarget;
++      scrollToFallbackOffset(ctx, nextTarget);
++    }
+   }
+   if (snapToIndices) {
+     updateSnapToOffsets(ctx);
+@@ -7465,6 +7477,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -60,7 +262,21 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..ab32020e23a18cddeb06730786cd6d4a
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8267,7 +8272,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -7679,7 +7695,12 @@ function onScroll(ctx, event, notify = true) {
+     !hadPreservedEndAnchorCorrection && Math.abs(newScroll - previousScroll) > 1
+   );
+   if (state.scrollingTo) {
+-    checkFinishedScroll(ctx);
++    if (state.scrollingTo.isInitialScroll && !state.scrollingTo.animated) {
++      checkFinishedScrollFrame(ctx);
++    }
++    if (state.scrollingTo) {
++      checkFinishedScroll(ctx);
++    }
+   }
+   if (notify && state.props.onScroll) {
+     if (shouldDeferPublicOnScroll(state)) {
+@@ -8267,7 +8288,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,

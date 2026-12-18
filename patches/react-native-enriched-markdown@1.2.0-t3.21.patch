@@ -1,0 +1,33 @@
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt
+index 0da24774a03c9e02bebd0f25a5477e72c53717dd..4e74dc80df9927f26f30e85e62cf0e6e97c0bd46 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt
+@@ -92,8 +92,7 @@ class EnrichedMarkdown(
+ 
+   private val parser = Parser.shared
+   private val mainHandler = Handler(Looper.getMainLooper())
+-  private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+-  private val renderCoordinator = RenderCoordinator(executor, ::postToMain)
++  private val renderCoordinator = RenderCoordinator(sharedExecutor, ::postToMain)
+ 
+   // Streaming renders start on a display frame, one at a time: the next waits until the last has
+   // applied, and [renderStride] frames after it while applying overruns the frame budget.
+@@ -1335,7 +1334,6 @@ class EnrichedMarkdown(
+     renderCoordinator.invalidate()
+     Choreographer.getInstance().removeFrameCallback(pacedFrame)
+     blockSlotReveal.reset()
+-    executor.shutdownNow()
+     mainHandler.removeCallbacksAndMessages(null)
+     stateWrapper = null
+     textEffects.values.forEach { it.release() }
+@@ -1344,6 +1342,10 @@ class EnrichedMarkdown(
+   }
+ 
+   companion object {
++    // Shared bounded worker pool across all EnrichedMarkdown views so mounting a chat feed
++    // does not spawn a dedicated OS thread per message bubble. RenderCoordinator already
++    // serializes renders per view instance.
++    private val sharedExecutor: ExecutorService = Executors.newFixedThreadPool(2)
+     // A paced render whose apply never comes (dropped by invalidate) holds the next one back no longer.
+     private const val PACED_RENDER_TIMEOUT_MS = 250L
+     private const val MAX_RENDER_STRIDE = 4

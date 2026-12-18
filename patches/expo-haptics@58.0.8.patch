@@ -1,0 +1,10 @@
+diff --git a/build/ExpoHaptics.js b/build/ExpoHaptics.js
+index cd437dd..c06dcee 100644
+--- a/build/ExpoHaptics.js
++++ b/build/ExpoHaptics.js
+@@ -1,4 +1,2 @@
+-import { requireOptionalNativeModule } from 'expo';
++import { requireOptionalNativeModule } from 'expo-modules-core';
+ export default requireOptionalNativeModule('ExpoHaptics');
+-
+-//# sourceMappingURL=ExpoHaptics.js.map

@@ -1,8 +1,8 @@
 diff --git a/apple/Handlers/RNPanHandler.m b/apple/Handlers/RNPanHandler.m
-index cb0666b9e35dc2b76ff0cb592e0a867e1a28b3dd..7f481d90f9993dbe874676c7393f90e266bffcbf 100644
+index cb0666b..7f481d9 100644
 --- a/apple/Handlers/RNPanHandler.m
 +++ b/apple/Handlers/RNPanHandler.m
-@@ -31,6 +31,7 @@ @interface RNBetterPanGestureRecognizer : UIPanGestureRecognizer
+@@ -31,6 +31,7 @@
  @property (nonatomic) CGFloat failOffsetYStart;
  @property (nonatomic) CGFloat failOffsetYEnd;
  @property (nonatomic) CGFloat activateAfterLongPress;
@@ -10,7 +10,7 @@ index cb0666b9e35dc2b76ff0cb592e0a867e1a28b3dd..7f481d90f9993dbe874676c7393f90e2
  
  #if !TARGET_OS_OSX && !TARGET_OS_TV
  @property (atomic, readonly, strong) RNGHStylusData *stylusData;
-@@ -133,9 +134,14 @@ - (void)activateAfterLongPress
+@@ -133,9 +134,14 @@ static const NSTimeInterval pointerStoppedInterval = 0.04;
  
  - (void)interactionsBegan:(NSSet *)touches withEvent:(UIEvent *)event
  {
@@ -28,7 +28,7 @@ index cb0666b9e35dc2b76ff0cb592e0a867e1a28b3dd..7f481d90f9993dbe874676c7393f90e2
    }
  
    if (touches.count == 0) {
-@@ -501,6 +507,23 @@ - (void)updateConfig:(NSDictionary *)config
+@@ -501,6 +507,23 @@ static const NSTimeInterval pointerStoppedInterval = 0.04;
  
  - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer
  {
@@ -53,7 +53,7 @@ index cb0666b9e35dc2b76ff0cb592e0a867e1a28b3dd..7f481d90f9993dbe874676c7393f90e2
    BOOL shouldBegin = [super gestureRecognizerShouldBegin:gestureRecognizer];
    _lastState = savedState;
 diff --git a/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js b/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js
-index 30e6601d1dd2dbb8fa43b077feee374e0af4e509..5e6e99cee482c78aac71fe5ed1dc19e4ccf05ae4 100644
+index 30e6601..5e6e99c 100644
 --- a/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js
 +++ b/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js
 @@ -42,6 +42,8 @@ const Swipeable = props => {
@@ -99,8 +99,94 @@ index 30e6601d1dd2dbb8fa43b077feee374e0af4e509..5e6e99cee482c78aac71fe5ed1dc19e4
      simultaneousWith,
      requireToFail,
      block,
+diff --git a/lib/module/v3/hooks/useGesture.js b/lib/module/v3/hooks/useGesture.js
+index d6a8360..b8f2970 100644
+--- a/lib/module/v3/hooks/useGesture.js
++++ b/lib/module/v3/hooks/useGesture.js
+@@ -72,16 +72,20 @@ export function useGesture(type, config) {
+     // effect was cleaned up before the batch ran, the listeners would outlive
+     // the unbind below.
+     let cleanedUp = false;
+-    scheduleOperationToBeFlushed(() => {
+-      if (!cleanedUp) {
+-        bindSharedValues(config, handlerTag);
+-      }
+-    });
++    if (!config.disableReanimated) {
++      scheduleOperationToBeFlushed(() => {
++        if (!cleanedUp) {
++          bindSharedValues(config, handlerTag);
++        }
++      });
++    }
+     scheduleFlushOperations();
+     registerGesture(handlerTag, gesture);
+     return () => {
+       cleanedUp = true;
+-      unbindSharedValues(config, handlerTag);
++      if (!config.disableReanimated) {
++        unbindSharedValues(config, handlerTag);
++      }
+       unregisterGesture(handlerTag);
+     };
+   }, [handlerTag, config, type, gesture]);
+diff --git a/lib/module/v3/hooks/utils/configUtils.js b/lib/module/v3/hooks/utils/configUtils.js
+index 597d3f6..4010850 100644
+--- a/lib/module/v3/hooks/utils/configUtils.js
++++ b/lib/module/v3/hooks/utils/configUtils.js
+@@ -31,13 +31,13 @@ export function prepareConfigForNativeSide(handlerType, config) {
+ 
+   // @ts-ignore Seems like TypeScript can't infer the type here properly because of generic
+   const filteredConfig = {
+-    dispatchesReanimatedEvents: config.shouldUseReanimatedDetector && !maybeUnpackValue(config.runOnJS)
++    dispatchesReanimatedEvents: config.shouldUseReanimatedDetector ? !maybeUnpackValue(config.runOnJS) : false
+   };
+   const handlerPropsWhiteList = PropsWhiteLists.get(handlerType) ?? EMPTY_WHITE_LIST;
+   for (const [key, value] of Object.entries(config)) {
+     // @ts-ignore That's the point, we want to see if key exists in the whitelists
+     if (allowedNativeProps.has(key) || handlerPropsWhiteList.has(key)) {
+-      const unpackedValue = maybeUnpackValue(value);
++      const unpackedValue = config.disableReanimated ? value : maybeUnpackValue(value);
+       filteredConfig[key] = key === 'hitSlop' ? normalizeHitSlop(unpackedValue) : unpackedValue;
+     } else if (PropsToFilter.has(key)) {
+       continue;
+diff --git a/lib/module/v3/hooks/utils/reanimatedUtils.js b/lib/module/v3/hooks/utils/reanimatedUtils.js
+index bc4fc66..56d642c 100644
+--- a/lib/module/v3/hooks/utils/reanimatedUtils.js
++++ b/lib/module/v3/hooks/utils/reanimatedUtils.js
+@@ -31,6 +31,9 @@ const {
+   updateGestureHandlerConfig
+ } = NativeProxy;
+ export function bindSharedValues(config, handlerTag) {
++  if (config.disableReanimated) {
++    return;
++  }
+   const scheduleOnUI = Worklets?.scheduleOnUI;
+   if (Reanimated === undefined || scheduleOnUI === undefined) {
+     return;
+@@ -85,6 +88,9 @@ export function bindSharedValues(config, handlerTag) {
+   }
+ }
+ export function unbindSharedValues(config, handlerTag) {
++  if (config.disableReanimated) {
++    return;
++  }
+   const scheduleOnUI = Worklets?.scheduleOnUI;
+   if (Reanimated === undefined || scheduleOnUI === undefined) {
+     return;
+@@ -113,6 +119,9 @@ export function hasWorkletEventHandlers(config) {
+ export function maybeUnpackValue(v) {
+   'worklet';
+ 
++  if (typeof v !== 'object' || v === null) {
++    return v;
++  }
+   return Reanimated?.isSharedValue(v) ? v.value : v;
+ }
+ //# sourceMappingURL=reanimatedUtils.js.map
+\ No newline at end of file
 diff --git a/lib/typescript/components/ReanimatedSwipeable/ReanimatedSwipeableProps.d.ts b/lib/typescript/components/ReanimatedSwipeable/ReanimatedSwipeableProps.d.ts
-index e97b6dbbced1bcbd359cf35293b7f10cbf13b0e7..b7d03718c4ce50a0a69f0f478ae5114d9310d9f3 100644
+index e97b6db..b7d0371 100644
 --- a/lib/typescript/components/ReanimatedSwipeable/ReanimatedSwipeableProps.d.ts
 +++ b/lib/typescript/components/ReanimatedSwipeable/ReanimatedSwipeableProps.d.ts
 @@ -59,6 +59,13 @@ export type SwipeableProps = {
@@ -132,7 +218,7 @@ index e97b6dbbced1bcbd359cf35293b7f10cbf13b0e7..b7d03718c4ce50a0a69f0f478ae5114d
  export interface SwipeableMethods {
      close: () => void;
 diff --git a/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx b/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx
-index 2b3789a5277404e57607c05db96dc062d6db1b10..0c23c2ce6b0a07540c68204a8528b655b5624f84 100644
+index 2b3789a..0c23c2c 100644
 --- a/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx
 +++ b/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx
 @@ -80,6 +80,8 @@ const Swipeable = (props: SwipeableProps) => {
@@ -193,7 +279,7 @@ index 2b3789a5277404e57607c05db96dc062d6db1b10..0c23c2ce6b0a07540c68204a8528b655
        enabled,
        handleFinalize,
 diff --git a/src/components/ReanimatedSwipeable/ReanimatedSwipeableProps.ts b/src/components/ReanimatedSwipeable/ReanimatedSwipeableProps.ts
-index 1e1246f709feb04c01cf3221472cc1219a8fffac..9099c53aa5e2ff164beeb0f43897fd56eef663fa 100644
+index 1e1246f..9099c53 100644
 --- a/src/components/ReanimatedSwipeable/ReanimatedSwipeableProps.ts
 +++ b/src/components/ReanimatedSwipeable/ReanimatedSwipeableProps.ts
 @@ -77,6 +77,14 @@ export type SwipeableProps = {
@@ -226,3 +312,97 @@ index 1e1246f709feb04c01cf3221472cc1219a8fffac..9099c53aa5e2ff164beeb0f43897fd56
  }>;
  
  export interface SwipeableMethods {
+diff --git a/src/v3/hooks/useGesture.ts b/src/v3/hooks/useGesture.ts
+index 80c8e0a..06eec81 100644
+--- a/src/v3/hooks/useGesture.ts
++++ b/src/v3/hooks/useGesture.ts
+@@ -114,11 +114,13 @@ export function useGesture<
+     // the unbind below.
+     let cleanedUp = false;
+ 
+-    scheduleOperationToBeFlushed(() => {
+-      if (!cleanedUp) {
+-        bindSharedValues(config, handlerTag);
+-      }
+-    });
++    if (!config.disableReanimated) {
++      scheduleOperationToBeFlushed(() => {
++        if (!cleanedUp) {
++          bindSharedValues(config, handlerTag);
++        }
++      });
++    }
+     scheduleFlushOperations();
+ 
+     registerGesture(handlerTag, gesture);
+@@ -126,7 +128,9 @@ export function useGesture<
+     return () => {
+       cleanedUp = true;
+ 
+-      unbindSharedValues(config, handlerTag);
++      if (!config.disableReanimated) {
++        unbindSharedValues(config, handlerTag);
++      }
+       unregisterGesture(handlerTag);
+     };
+   }, [handlerTag, config, type, gesture]);
+diff --git a/src/v3/hooks/utils/configUtils.ts b/src/v3/hooks/utils/configUtils.ts
+index 425fcd2..e53cd90 100644
+--- a/src/v3/hooks/utils/configUtils.ts
++++ b/src/v3/hooks/utils/configUtils.ts
+@@ -86,8 +86,9 @@ export function prepareConfigForNativeSide<
+     THandlerData,
+     TExtendedHandlerData
+   > = {
+-    dispatchesReanimatedEvents:
+-      config.shouldUseReanimatedDetector && !maybeUnpackValue(config.runOnJS),
++    dispatchesReanimatedEvents: config.shouldUseReanimatedDetector
++      ? !maybeUnpackValue(config.runOnJS)
++      : false,
+   };
+   const handlerPropsWhiteList =
+     PropsWhiteLists.get(handlerType) ?? EMPTY_WHITE_LIST;
+@@ -95,7 +96,9 @@ export function prepareConfigForNativeSide<
+   for (const [key, value] of Object.entries(config)) {
+     // @ts-ignore That's the point, we want to see if key exists in the whitelists
+     if (allowedNativeProps.has(key) || handlerPropsWhiteList.has(key)) {
+-      const unpackedValue = maybeUnpackValue(value);
++      const unpackedValue = config.disableReanimated
++        ? value
++        : maybeUnpackValue(value);
+ 
+       (filteredConfig as Record<string, unknown>)[key] =
+         key === 'hitSlop'
+diff --git a/src/v3/hooks/utils/reanimatedUtils.ts b/src/v3/hooks/utils/reanimatedUtils.ts
+index 50a56b6..c73564b 100644
+--- a/src/v3/hooks/utils/reanimatedUtils.ts
++++ b/src/v3/hooks/utils/reanimatedUtils.ts
+@@ -52,6 +52,9 @@ export function bindSharedValues<
+   config: BaseGestureConfig<TConfig, THandlerData, TExtendedHandlerData>,
+   handlerTag: number
+ ) {
++  if (config.disableReanimated) {
++    return;
++  }
+   const scheduleOnUI = Worklets?.scheduleOnUI;
+ 
+   if (Reanimated === undefined || scheduleOnUI === undefined) {
+@@ -122,6 +125,9 @@ export function unbindSharedValues<
+   config: BaseGestureConfig<TConfig, THandlerData, TExtendedHandlerData>,
+   handlerTag: number
+ ) {
++  if (config.disableReanimated) {
++    return;
++  }
+   const scheduleOnUI = Worklets?.scheduleOnUI;
+ 
+   if (Reanimated === undefined || scheduleOnUI === undefined) {
+@@ -165,5 +171,8 @@ export function maybeUnpackValue<T>(
+ ): T {
+   'worklet';
+ 
++  if (typeof v !== 'object' || v === null) {
++    return v as T;
++  }
+   return (Reanimated?.isSharedValue(v) ? v.value : v) as T;
+ }

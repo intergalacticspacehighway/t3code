@@ -1,5 +1,66 @@
+diff --git a/android/src/main/java/expo/modules/ui/ExpoUIModule.kt b/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
+index 48a0fd7..e5d1254 100644
+--- a/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
++++ b/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
+@@ -63,22 +63,23 @@ import kotlinx.coroutines.launch
+ import okhttp3.OkHttpClient
+ 
+ class ExpoUIModule : Module() {
+-  var okHttpClient: OkHttpClient? = null
+-    private set
+-  var imageLoader: ImageLoader? = null
+-    private set
++  private var _okHttpClient: OkHttpClient? = null
++  private var _imageLoader: ImageLoader? = null
+ 
+-  override fun definition() = ModuleDefinition {
+-    Name("ExpoUI")
+-
+-    OnCreate {
+-      val context = requireNotNull(appContext.reactContext) {
+-        "ExpoUIModule requires an active React context"
++  val imageLoader: ImageLoader?
++    get() = synchronized(this) {
++      if (_imageLoader == null) {
++        val context = appContext.reactContext ?: return null
++        val client = appContext.createOkHttpClientBuilder().build()
++        _okHttpClient = client
++        _imageLoader = ImageLoader(context, client)
+       }
+-      okHttpClient = appContext.createOkHttpClientBuilder().build()
+-      imageLoader = ImageLoader(context, requireNotNull(okHttpClient))
++      _imageLoader
+     }
+ 
++  override fun definition() = ModuleDefinition {
++    Name("ExpoUI")
++
+     OnDestroy {
+       // `RNHostView` publishes its content origin into a process-global registry keyed by view tag.
+       // Tags restart in the next app context, so an entry whose view was never torn down would be
+@@ -87,12 +88,14 @@ class ExpoUIModule : Module() {
+       // React Native destroys modules on a background thread, but `ZeroContentOrigins` is UI-thread only.
+       Handler(Looper.getMainLooper()).post { ZeroContentOrigins.clear() }
+ 
+-      imageLoader?.close()
+-      imageLoader = null
+-      okHttpClient?.dispatcher?.executorService?.shutdown()
+-      okHttpClient?.connectionPool?.evictAll()
+-      okHttpClient?.cache?.close()
+-      okHttpClient = null
++      synchronized(this@ExpoUIModule) {
++        _imageLoader?.close()
++        _imageLoader = null
++        _okHttpClient?.dispatcher?.executorService?.shutdown()
++        _okHttpClient?.connectionPool?.evictAll()
++        _okHttpClient?.cache?.close()
++        _okHttpClient = null
++      }
+     }
+ 
+     // MARK: - Observable State
 diff --git a/android/src/main/java/expo/modules/ui/RNHostView.kt b/android/src/main/java/expo/modules/ui/RNHostView.kt
-index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80eb914ba80 100644
+index d1fe94a..39408cc 100644
 --- a/android/src/main/java/expo/modules/ui/RNHostView.kt
 +++ b/android/src/main/java/expo/modules/ui/RNHostView.kt
 @@ -847,7 +847,19 @@ private class TouchDispatchingRootViewGroup(

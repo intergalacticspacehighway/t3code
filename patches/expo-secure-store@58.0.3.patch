@@ -1,0 +1,10 @@
+diff --git a/build/ExpoSecureStore.js b/build/ExpoSecureStore.js
+index 34d0633322f6bfb2032689191f10a3edd5e2a119..1962471b51d8c959bf7f48b22071916d7f3efa21 100644
+--- a/build/ExpoSecureStore.js
++++ b/build/ExpoSecureStore.js
+@@ -1,4 +1,4 @@
+-import { requireNativeModule } from 'expo';
++import { requireNativeModule } from 'expo-modules-core';
+ export default requireNativeModule('ExpoSecureStore');
+ 
+ //# sourceMappingURL=ExpoSecureStore.js.map

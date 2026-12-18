@@ -1,47 +1,74 @@
-diff --git a/android/src/main/java/expo/modules/kotlin/views/ExpoView.kt b/android/src/main/java/expo/modules/kotlin/views/ExpoView.kt
-index c732ab419395526d42a51df664e63afe88a79302..2e3f40e1f966167584ceb853faad8f84889a9b74 100644
---- a/android/src/main/java/expo/modules/kotlin/views/ExpoView.kt
-+++ b/android/src/main/java/expo/modules/kotlin/views/ExpoView.kt
-@@ -3,6 +3,7 @@ package expo.modules.kotlin.views
- import android.content.Context
- import android.graphics.Canvas
- import android.widget.LinearLayout
-+import androidx.core.view.OneShotPreDrawListener
- import androidx.annotation.UiThread
- import com.facebook.react.uimanager.BackgroundStyleApplicator
- import com.facebook.react.uimanager.StateWrapper
-@@ -47,12 +48,27 @@ abstract class ExpoView(
-     layout(left, top, right, bottom)
+diff --git a/android/src/main/java/expo/modules/kotlin/ModuleRegistry.kt b/android/src/main/java/expo/modules/kotlin/ModuleRegistry.kt
+index d1e5b3952b08accb1dee87aeb5819f5427c1f325..17f7ad8d06e25f2ff93f6b3b4d3d95c99e495de4 100644
+--- a/android/src/main/java/expo/modules/kotlin/ModuleRegistry.kt
++++ b/android/src/main/java/expo/modules/kotlin/ModuleRegistry.kt
+@@ -1,6 +1,7 @@
+ package expo.modules.kotlin
+ 
+ import android.view.View
++import com.facebook.soloader.SoLoader
+ import expo.modules.kotlin.events.EventName
+ import expo.modules.kotlin.modules.Module
+ import expo.modules.kotlin.tracing.trace
+@@ -10,6 +11,8 @@ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.SupervisorJob
+ import java.lang.ref.WeakReference
++import java.util.concurrent.Callable
++import java.util.concurrent.Executors
+ 
+ class ModuleRegistry(
+   private val appContextHolder: WeakReference<AppContext>
+@@ -40,9 +43,44 @@ class ModuleRegistry(
    }
  
-+  private var isLayoutScheduled = false
-+
-   override fun requestLayout() {
-     super.requestLayout()
--    if (shouldUseAndroidLayout) {
-+    if (shouldUseAndroidLayout && !isLayoutScheduled) {
-       // We need to force measure and layout, because React Native doesn't do it for us.
--      post { measureAndLayout() }
-+      // A posted layout runs after the frame being prepared is drawn, so a view that changes in a
-+      // mount would show unlaid-out content for a frame. The pre-draw listener lays it out before
-+      // that frame instead; the post covers a request that no frame follows.
-+      isLayoutScheduled = true
-+      OneShotPreDrawListener.add(this) { runScheduledLayout() }
-+      post { runScheduledLayout() }
+   fun register(provider: ModulesProvider) = apply {
+-    provider.getModulesMap().forEach { (classifier, name) ->
+-      val module = classifier.getDeclaredConstructor().newInstance()
+-      register(module, name)
++    val entries = provider.getModulesMap().entries.toList()
++    if (entries.size <= 4) {
++      entries.forEach { (classifier, name) ->
++        val module = classifier.getDeclaredConstructor().newInstance()
++        register(module, name)
++      }
++      return@apply
 +    }
-+  }
-+
-+  private fun runScheduledLayout() {
-+    if (!isLayoutScheduled) {
-+      return
++    requireNotNull(appContextHolder.get()) { "Cannot register a module to an invalid app context." }
++    // Build ModuleHolder definitions in parallel across available cores so heavy DSL modules
++    // (such as ExpoUIModule) do not block all other modules sequentially on startup.
++    val threads = minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(2))
++    val executor = Executors.newFixedThreadPool(threads)
++    // The JS thread loads this library when it installs the modules right after this; loading it
++    // here takes the dlopen off the JS thread.
++    executor.execute { runCatching { SoLoader.loadLibrary("expo-modules-core") } }
++    try {
++      val futures = entries.map { (classifier, name) ->
++        executor.submit(Callable {
++          val module = classifier.getDeclaredConstructor().newInstance()
++          module._appContextHolder = appContextHolder
++          val holder = ModuleHolder(module, name)
++          module.coroutineScopeDelegate = lazy {
++            CoroutineScope(
++              Dispatchers.Default +
++                SupervisorJob() +
++                CoroutineName(holder.name)
++            )
++          }
++          holder
++        })
++      }
++      futures.forEach { future ->
++        val holder = future.get()
++        registry[holder.name] = holder
++      }
++    } finally {
++      executor.shutdown()
      }
-+    isLayoutScheduled = false
-+    measureAndLayout()
    }
  
-   override fun forceLayout() {
 diff --git a/android/src/main/java/expo/modules/kotlin/activityresult/AppContextActivityResultRegistry.kt b/android/src/main/java/expo/modules/kotlin/activityresult/AppContextActivityResultRegistry.kt
-index 4955e93..fbb8a52 100644
+index 4955e93521fabce3d4ef3719d2bc2962faaeb213..fbb8a52a3a7db43bfe2ab2d9446c4576cf9a65de 100644
 --- a/android/src/main/java/expo/modules/kotlin/activityresult/AppContextActivityResultRegistry.kt
 +++ b/android/src/main/java/expo/modules/kotlin/activityresult/AppContextActivityResultRegistry.kt
 @@ -231,7 +231,9 @@ class AppContextActivityResultRegistry(
@@ -99,3 +126,168 @@ index 4955e93..fbb8a52 100644
    }
  
    /**
+diff --git a/android/src/main/java/expo/modules/kotlin/types/ReturnType.kt b/android/src/main/java/expo/modules/kotlin/types/ReturnType.kt
+index f4191b46ab3c3a92e748101c8a2687b272a85b72..fb84120fd381ae61dac1d623d5c72fcbc5a20b52 100644
+--- a/android/src/main/java/expo/modules/kotlin/types/ReturnType.kt
++++ b/android/src/main/java/expo/modules/kotlin/types/ReturnType.kt
+@@ -9,10 +9,11 @@ import expo.modules.kotlin.records.formatters.FormattedRecord
+ import io.github.expo.pika.PIntrospectionData
+ import io.github.expo.pika.introspectionOf
+ import io.github.expo.pika.isIntrospectable
++import java.util.concurrent.ConcurrentHashMap
+ import kotlin.time.Duration
+ 
+ object ReturnTypeProvider {
+-  val types = mutableMapOf<Class<*>, ReturnType>()
++  val types: MutableMap<Class<*>, ReturnType> = ConcurrentHashMap()
+ }
+ 
+ inline fun <reified T> inheritFrom(klass: Class<*>): Boolean {
+diff --git a/android/src/main/java/expo/modules/kotlin/types/TypeConverterProvider.kt b/android/src/main/java/expo/modules/kotlin/types/TypeConverterProvider.kt
+index 025d4f23ea1a0ec917395424383174c224d31004..34082963e3377a74acc94f8b3dfdfaee590021e8 100644
+--- a/android/src/main/java/expo/modules/kotlin/types/TypeConverterProvider.kt
++++ b/android/src/main/java/expo/modules/kotlin/types/TypeConverterProvider.kt
+@@ -84,7 +84,7 @@ object TypeConverterProviderImpl : TypeConverterProvider {
+   private val cachedConverters = createCachedConverters()
+   private val cachedPrimitiveArrayConverters = createCachedPrimitiveArrayConverters()
+ 
+-  private val cachedRecordConverters = mutableMapOf<Class<*>, TypeConverter<*>>()
++  private val cachedRecordConverters: MutableMap<Class<*>, TypeConverter<*>> = java.util.concurrent.ConcurrentHashMap()
+ 
+   private fun getCachedConverter(inputType: TypeDescriptor): TypeConverter<*>? {
+     return cachedConverters[inputType.jClass]
+diff --git a/android/src/main/java/expo/modules/kotlin/views/ExpoView.kt b/android/src/main/java/expo/modules/kotlin/views/ExpoView.kt
+index c732ab419395526d42a51df664e63afe88a79302..2e3f40e1f966167584ceb853faad8f84889a9b74 100644
+--- a/android/src/main/java/expo/modules/kotlin/views/ExpoView.kt
++++ b/android/src/main/java/expo/modules/kotlin/views/ExpoView.kt
+@@ -3,6 +3,7 @@ package expo.modules.kotlin.views
+ import android.content.Context
+ import android.graphics.Canvas
+ import android.widget.LinearLayout
++import androidx.core.view.OneShotPreDrawListener
+ import androidx.annotation.UiThread
+ import com.facebook.react.uimanager.BackgroundStyleApplicator
+ import com.facebook.react.uimanager.StateWrapper
+@@ -47,12 +48,27 @@ abstract class ExpoView(
+     layout(left, top, right, bottom)
+   }
+ 
++  private var isLayoutScheduled = false
++
+   override fun requestLayout() {
+     super.requestLayout()
+-    if (shouldUseAndroidLayout) {
++    if (shouldUseAndroidLayout && !isLayoutScheduled) {
+       // We need to force measure and layout, because React Native doesn't do it for us.
+-      post { measureAndLayout() }
++      // A posted layout runs after the frame being prepared is drawn, so a view that changes in a
++      // mount would show unlaid-out content for a frame. The pre-draw listener lays it out before
++      // that frame instead; the post covers a request that no frame follows.
++      isLayoutScheduled = true
++      OneShotPreDrawListener.add(this) { runScheduledLayout() }
++      post { runScheduledLayout() }
++    }
++  }
++
++  private fun runScheduledLayout() {
++    if (!isLayoutScheduled) {
++      return
+     }
++    isLayoutScheduled = false
++    measureAndLayout()
+   }
+ 
+   override fun forceLayout() {
+diff --git a/build/NativeModulesProxy.native.js b/build/NativeModulesProxy.native.js
+index 509df6571fd3f847192d925187d66635d59d1058..c38f3a87f0f53786d58125f0901d96008c288dd8 100644
+--- a/build/NativeModulesProxy.native.js
++++ b/build/NativeModulesProxy.native.js
+@@ -9,37 +9,59 @@ const LegacyNativeProxy = NativeModules?.NativeUnimoduleProxy;
+ const ExpoNativeProxy = global.expo?.modules?.NativeModulesProxy;
+ const modulesConstantsKey = 'modulesConstants';
+ const exportedMethodsKey = 'exportedMethods';
+-/**
+- * @deprecated `NativeModulesProxy` is deprecated and might be removed in the future releases.
+- * Use `requireNativeModule` or `requireOptionalNativeModule` instead.
+- */ const NativeModulesProxy = {};
+-if (LegacyNativeProxy) {
+-    // use JSI proxy if available, fallback to legacy RN proxy
+-    const NativeProxy = ExpoNativeProxy ?? LegacyNativeProxy;
+-    Object.keys(NativeProxy[exportedMethodsKey]).forEach((moduleName)=>{
+-        // copy constants
+-        NativeModulesProxy[moduleName] = NativeProxy[modulesConstantsKey][moduleName] || {};
+-        // copy methods
+-        // TODO(@kitten): Annotate `NativeProxy` with abstract types to avoid implicit `any`
+-        NativeProxy[exportedMethodsKey][moduleName].forEach((methodInfo)=>{
+-            if (NativeModulesProxy[moduleName]) {
+-                NativeModulesProxy[moduleName][methodInfo.name] = (...args)=>{
+-                    // Use the new proxy to call methods on legacy modules, if possible.
+-                    if (ExpoNativeProxy?.callMethod) {
+-                        return ExpoNativeProxy.callMethod(moduleName, methodInfo.name, args);
+-                    }
+-                    // Otherwise fall back to the legacy proxy.
+-                    // This is deprecated and might be removed in SDK47 or later.
+-                    const { key, argumentsCount } = methodInfo;
+-                    if (argumentsCount !== args.length) {
+-                        return Promise.reject(new Error(`Native method ${moduleName}.${methodInfo.name} expects ${argumentsCount} ${argumentsCount === 1 ? 'argument' : 'arguments'} but received ${args.length}`));
+-                    }
+-                    return LegacyNativeProxy.callMethod(moduleName, key, args);
+-                };
+-            }
++const NativeModulesProxyTarget = {};
++let initialized = false;
++function ensureInitialized() {
++    if (initialized) {
++        return;
++    }
++    initialized = true;
++    if (LegacyNativeProxy) {
++        // use JSI proxy if available, fallback to legacy RN proxy
++        const NativeProxy = ExpoNativeProxy ?? LegacyNativeProxy;
++        Object.keys(NativeProxy[exportedMethodsKey]).forEach((moduleName)=>{
++            // copy constants
++            NativeModulesProxyTarget[moduleName] = NativeProxy[modulesConstantsKey][moduleName] || {};
++            // copy methods
++            // TODO(@kitten): Annotate `NativeProxy` with abstract types to avoid implicit `any`
++            NativeProxy[exportedMethodsKey][moduleName].forEach((methodInfo)=>{
++                if (NativeModulesProxyTarget[moduleName]) {
++                    NativeModulesProxyTarget[moduleName][methodInfo.name] = (...args)=>{
++                        // Use the new proxy to call methods on legacy modules, if possible.
++                        if (ExpoNativeProxy?.callMethod) {
++                            return ExpoNativeProxy.callMethod(moduleName, methodInfo.name, args);
++                        }
++                        // Otherwise fall back to the legacy proxy.
++                        // This is deprecated and might be removed in SDK47 or later.
++                        const { key, argumentsCount } = methodInfo;
++                        if (argumentsCount !== args.length) {
++                            return Promise.reject(new Error(`Native method ${moduleName}.${methodInfo.name} expects ${argumentsCount} ${argumentsCount === 1 ? 'argument' : 'arguments'} but received ${args.length}`));
++                        }
++                        return LegacyNativeProxy.callMethod(moduleName, key, args);
++                    };
++                }
++            });
+         });
+-    });
++    }
+ }
++const NativeModulesProxy = typeof Proxy === 'function' ? new Proxy(NativeModulesProxyTarget, {
++    get(target, prop, receiver) {
++        ensureInitialized();
++        return Reflect.get(target, prop, receiver);
++    },
++    has(target, prop) {
++        ensureInitialized();
++        return Reflect.has(target, prop);
++    },
++    ownKeys(target) {
++        ensureInitialized();
++        return Reflect.ownKeys(target);
++    },
++    getOwnPropertyDescriptor(target, prop) {
++        ensureInitialized();
++        return Reflect.getOwnPropertyDescriptor(target, prop);
++    },
++}) : (ensureInitialized(), NativeModulesProxyTarget);
+ export default NativeModulesProxy;
+ 
+ //# sourceMappingURL=NativeModulesProxy.native.js.map

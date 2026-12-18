@@ -14,6 +14,26 @@ index 5e513271533a6c99bcfe8fff245e84c80ac55621..f7353c3d2eb01798b083359e15545563
      override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: NetworkCapabilities) {
        asyncEmitNetworkState(DELAY_MS)
      }
+diff --git a/build/ExpoNetwork.js b/build/ExpoNetwork.js
+index b94271723e96a650f7a5b2bd0f384141fd5cd814..2b639879ac0e2ee65bcd21bdf54487222f2d8db0 100644
+--- a/build/ExpoNetwork.js
++++ b/build/ExpoNetwork.js
+@@ -1,4 +1,4 @@
+-import { requireNativeModule } from 'expo';
++import { requireNativeModule } from 'expo-modules-core';
+ export default requireNativeModule('ExpoNetwork');
+ 
+ //# sourceMappingURL=ExpoNetwork.js.map
+diff --git a/build/Network.js b/build/Network.js
+index 5d4d0fc04660cf33830851b9c136c9a1a16092b9..0780b5c8ca2c7648c41aadddf88c9e04f501090f 100644
+--- a/build/Network.js
++++ b/build/Network.js
+@@ -1,4 +1,4 @@
+-import { UnavailabilityError } from 'expo';
++import { UnavailabilityError } from 'expo-modules-core';
+ import { useEffect, useState } from 'react';
+ import ExpoNetwork from './ExpoNetwork';
+ export { NetworkStateType } from './Network.types';
 diff --git a/ios/NetworkModule.swift b/ios/NetworkModule.swift
 index ce150f792f0a717696b24d3930d8ea55b1dc12a6..ec1d2cdd11861f8862ba58c20fd7f1c75845efdb 100644
 --- a/ios/NetworkModule.swift

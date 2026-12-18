@@ -1,0 +1,164 @@
+diff --git a/android/src/main/java/expo/modules/splashscreen/SplashScreenManager.kt b/android/src/main/java/expo/modules/splashscreen/SplashScreenManager.kt
+index bc44b70db9510294ff487d8f458346c36f319e9d..a8c0aed92e1e8915a07b393c0f96647e59449b84 100644
+--- a/android/src/main/java/expo/modules/splashscreen/SplashScreenManager.kt
++++ b/android/src/main/java/expo/modules/splashscreen/SplashScreenManager.kt
+@@ -2,11 +2,15 @@ package expo.modules.splashscreen
+ 
+ import android.app.Activity
+ import android.os.Build
++import android.os.Handler
++import android.os.Looper
++import android.view.Choreographer
+ import android.view.View
+ import android.view.ViewTreeObserver.OnPreDrawListener
+ import android.view.animation.AccelerateInterpolator
+ import android.window.SplashScreenView
+ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
++import androidx.core.splashscreen.SplashScreenViewProvider
+ import com.facebook.react.bridge.ReactMarker
+ import com.facebook.react.bridge.ReactMarkerConstants
+ 
+@@ -14,6 +18,8 @@ object SplashScreenManager {
+   private var keepSplashScreenOnScreen = true
+   var preventAutoHideCalled: Boolean = false
+   private var exitAnimationDuration = SplashScreenOptions().duration
++  private var fadeOnExit = SplashScreenOptions().fade
++  private var pendingExitAnimation: (() -> Unit)? = null
+ 
+   private val contentAppearedListener = ReactMarker.MarkerListener { name, _, _ ->
+     if (name == ReactMarkerConstants.CONTENT_APPEARED) {
+@@ -27,44 +33,73 @@ object SplashScreenManager {
+     val splashScreen = mainActivity.installSplashScreen()
+     ReactMarker.addListener(contentAppearedListener)
+ 
+-    // Using `splashScreen.setKeepOnScreenCondition()` does not work on apis below 33
+-    // so we need to implement this ourselves.
+-    val contentView = mainActivity.findViewById<View>(android.R.id.content)
+-    val observer = contentView.viewTreeObserver
+-    observer.addOnPreDrawListener(object : OnPreDrawListener {
+-      override fun onPreDraw(): Boolean {
+-        if (keepSplashScreenOnScreen) {
+-          return false
++    // On Android 12+, Android hands the splash view to the app after the app's first frame, which
++    // takes tens of milliseconds. Let that frame draw under the splash right away so the handoff is
++    // done before `hide()`; the exit listener below keeps the splash view on top until then.
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
++      // Using `splashScreen.setKeepOnScreenCondition()` does not work on apis below 33
++      // so we need to implement this ourselves.
++      val contentView = mainActivity.findViewById<View>(android.R.id.content)
++      val observer = contentView.viewTreeObserver
++      observer.addOnPreDrawListener(object : OnPreDrawListener {
++        override fun onPreDraw(): Boolean {
++          if (keepSplashScreenOnScreen) {
++            return false
++          }
++          contentView.viewTreeObserver.removeOnPreDrawListener(this)
++          return true
+         }
+-        contentView.viewTreeObserver.removeOnPreDrawListener(this)
+-        return true
+-      }
+-    })
++      })
++    }
+ 
+     splashScreen.setOnExitAnimationListener { splashScreenViewProvider ->
+-      val splashScreenView = splashScreenViewProvider.view
+-      splashScreenView
+-        .animate()
+-        .setDuration(exitAnimationDuration)
+-        .alpha(0.0f)
+-        .setInterpolator(AccelerateInterpolator())
+-        .withEndAction {
+-          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+-            splashScreenViewProvider.remove()
+-          } else {
+-            // Avoid calling applyThemesSystemBarAppearance
+-            (splashScreenView as SplashScreenView).remove()
+-          }
+-        }.start()
++      // Android hands over the splash view on the window's first frame, often before `hide()`.
++      // Hold it opaque until then so it reveals content instead of an empty window.
++      val exit = { startExitAnimation(splashScreenViewProvider) }
++      if (keepSplashScreenOnScreen) pendingExitAnimation = exit else exit()
++    }
++  }
++
++  private fun startExitAnimation(splashScreenViewProvider: SplashScreenViewProvider) {
++    val splashScreenView = splashScreenViewProvider.view
++    if (!fadeOnExit) {
++      // React Native mounts a commit in the next frame's callbacks, before that frame draws.
++      // Removing the splash in a frame callback shows the commit made before `hide()` in the
++      // same frame that the splash goes.
++      Choreographer.getInstance().postFrameCallback { removeSplashScreenView(splashScreenViewProvider) }
++      return
++    }
++    splashScreenView
++      .animate()
++      .setDuration(exitAnimationDuration)
++      .alpha(0.0f)
++      .setInterpolator(AccelerateInterpolator())
++      .withEndAction { removeSplashScreenView(splashScreenViewProvider) }
++      .start()
++  }
++
++  private fun removeSplashScreenView(splashScreenViewProvider: SplashScreenViewProvider) {
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
++      splashScreenViewProvider.remove()
++    } else {
++      // Avoid calling applyThemesSystemBarAppearance
++      (splashScreenViewProvider.view as SplashScreenView).remove()
+     }
+   }
+ 
+   fun hide() {
+     keepSplashScreenOnScreen = false
++    // The exit listener runs on the main thread, so read its pending animation there.
++    Handler(Looper.getMainLooper()).post {
++      val exit = pendingExitAnimation ?: return@post
++      pendingExitAnimation = null
++      exit()
++    }
+   }
+ 
+   fun setSplashScreenOptions(options: SplashScreenOptions) {
+     exitAnimationDuration = options.duration
++    fadeOnExit = options.fade
+   }
+ 
+   fun unregisterContentAppearedListener() {
+diff --git a/build/SplashScreen.native.js b/build/SplashScreen.native.js
+index 125f45d9649a588fadbf493bea038349676a8a21..db8f464cc8c3182c157cd388e30f04564efacd6e 100644
+--- a/build/SplashScreen.native.js
++++ b/build/SplashScreen.native.js
+@@ -1,5 +1,6 @@
+-import { isRunningInExpoGo, requireOptionalNativeModule } from 'expo';
++import { requireOptionalNativeModule } from 'expo-modules-core';
+ const SplashModule = requireOptionalNativeModule('ExpoSplashScreen');
++const isRunningInExpoGo = () => Boolean(globalThis.expo?.modules?.ExpoGo);
+ export function setOptions(options) {
+     if (!SplashModule) {
+         return;
+@@ -25,5 +26,3 @@ export async function preventAutoHideAsync() {
+     }
+     return SplashModule.preventAutoHideAsync();
+ }
+-
+-//# sourceMappingURL=SplashScreen.native.js.map
+diff --git a/src/SplashScreen.types.ts b/src/SplashScreen.types.ts
+index fd2f4d3bcf153a1c61179063e7c6244be9b477aa..ed3faba5c3afc3bb7be828c650ed3a9b5118422e 100644
+--- a/src/SplashScreen.types.ts
++++ b/src/SplashScreen.types.ts
+@@ -7,9 +7,9 @@ export type SplashScreenOptions = {
+    */
+   duration?: number;
+   /**
+-   * Whether to hide the splash screen with a fade out animation.
+-   * @platform ios
+-   * @default false
++   * Whether to hide the splash screen with a fade out animation. On Android, `false` removes the
++   * splash screen as soon as the first frame of the app is drawn.
++   * @default `false` on iOS, `true` on Android
+    */
+   fade?: boolean;
+ };

@@ -1,0 +1,10 @@
+diff --git a/build/ExpoSQLite.js b/build/ExpoSQLite.js
+index 92c04fd..512f4b6 100644
+--- a/build/ExpoSQLite.js
++++ b/build/ExpoSQLite.js
+@@ -1,4 +1,4 @@
+-import { requireNativeModule } from 'expo';
++import { requireNativeModule } from 'expo-modules-core';
+ export default requireNativeModule('ExpoSQLite');
+ 
+ //# sourceMappingURL=ExpoSQLite.js.map
